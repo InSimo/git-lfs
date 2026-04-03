@@ -132,7 +132,7 @@ func (conn *PktlineConnection) SendMessageWithData(command string, args []string
 	if err != nil {
 		return err
 	}
-	buf := make([]byte, 32768)
+	buf := make([]byte, 65516) // pktline.MaxPacketLength
 	for {
 		n, err := data.Read(buf)
 		if n > 0 {

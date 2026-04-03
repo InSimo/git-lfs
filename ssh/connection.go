@@ -64,9 +64,9 @@ func startConnection(id int, osEnv config.Environment, gitEnv config.Environment
 
 	var pl Pktline
 	if osEnv.Bool("GIT_TRACE_PACKET", false) {
-		pl = &TraceablePktline{id: id, pl: pktline.NewPktline(r, w)}
+		pl = &TraceablePktline{id: id, pl: pktline.NewPktlineSize(r, w, 64*1024)}
 	} else {
-		pl = pktline.NewPktline(r, w)
+		pl = pktline.NewPktlineSize(r, w, 64*1024)
 	}
 	conn = &PktlineConnection{
 		cmd: cmd,

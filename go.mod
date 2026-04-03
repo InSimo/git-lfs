@@ -47,4 +47,6 @@ require (
 
 go 1.23.0
 
+replace github.com/git-lfs/pktline => github.com/InSimo/pktline v0.0.0-20260331103642-8dd7e5cb363e
+
 toolchain go1.24.0
