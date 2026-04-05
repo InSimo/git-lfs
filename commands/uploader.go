@@ -34,8 +34,21 @@ func uploadForRefUpdates(ctx *uploadContext, updates []*git.RefUpdate, pushAll b
 		q := ctx.NewQueue(
 			tq.RemoteRef(update.RemoteRef()),
 		)
+
+		// When cache-transfer-on-push is enabled, watch for
+		// successfully uploaded transfers so we can move them
+		// from per-repo storage into the shared cache.
+		var watch <-chan *tq.Transfer
+		if cfg.CacheTransferOnPush() && cfg.Filesystem().HasCache() {
+			watch = q.Watch()
+		}
+
 		err := uploadRangeOrAll(gitscanner, ctx, q, exclude, update, pushAll)
 		ctx.CollectErrors(q)
+
+		if watch != nil {
+			ctx.moveToCacheAfterPush(watch)
+		}
 
 		if err != nil {
 			return errors.Wrap(err, tr.Tr.Get("ref %q:", update.LocalRef().Name))
@@ -43,6 +56,37 @@ func uploadForRefUpdates(ctx *uploadContext, updates []*git.RefUpdate, pushAll b
 	}
 
 	return nil
+}
+
+// moveToCacheAfterPush moves successfully uploaded objects from per-repo
+// storage into the shared cache. Objects already in the cache (e.g.
+// downloaded there by a previous fetch) are skipped.
+func (c *uploadContext) moveToCacheAfterPush(watch <-chan *tq.Transfer) {
+	fs := cfg.Filesystem()
+	for t := range watch {
+		// Only move objects that live in per-repo storage.
+		localPath := fs.ObjectPathname(t.Oid)
+		if _, err := os.Stat(localPath); err != nil {
+			continue
+		}
+
+		cachePath, err := fs.CacheObjectPath(t.Oid)
+		if err != nil {
+			tracerx.Printf("cache: cannot determine cache path for %s: %v", t.Oid, err)
+			continue
+		}
+
+		// If the object already exists in the cache, just remove the
+		// per-repo copy.
+		if tools.FileExists(cachePath) {
+			os.Remove(localPath)
+			continue
+		}
+
+		if err := tools.RenameFileCopyPermissions(localPath, cachePath); err != nil {
+			tracerx.Printf("cache: failed to move %s to cache: %v", t.Oid, err)
+		}
+	}
 }
 
 func uploadRangeOrAll(g *lfs.GitScanner, ctx *uploadContext, q *tq.TransferQueue, exclude []string, update *git.RefUpdate, pushAll bool) error {
