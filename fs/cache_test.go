@@ -237,7 +237,7 @@ func TestNewWithCacheDir(t *testing.T) {
 	cacheDir := filepath.Join(tmp, "shared-cache")
 
 	env := &testEnv{}
-	fs := New(env, gitDir, tmp, "", cacheDir, 0644)
+	fs := New(env, gitDir, tmp, "", cacheDir, 0, 0, 0644)
 
 	assert.True(t, fs.HasCache())
 	assert.Equal(t, cacheDir, fs.CacheDir)
@@ -249,7 +249,7 @@ func TestNewWithoutCacheDir(t *testing.T) {
 	require.NoError(t, os.MkdirAll(gitDir, 0755))
 
 	env := &testEnv{}
-	fs := New(env, gitDir, tmp, "", "", 0644)
+	fs := New(env, gitDir, tmp, "", "", 0, 0, 0644)
 
 	assert.False(t, fs.HasCache())
 	assert.Equal(t, "", fs.CacheDir)

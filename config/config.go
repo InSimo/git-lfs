@@ -17,6 +17,7 @@ import (
 	"github.com/git-lfs/git-lfs/v3/fs"
 	"github.com/git-lfs/git-lfs/v3/git"
 	"github.com/git-lfs/git-lfs/v3/tools"
+	"github.com/git-lfs/git-lfs/v3/tools/humanize"
 	"github.com/git-lfs/git-lfs/v3/tr"
 	"github.com/rubyist/tracerx"
 )
@@ -448,12 +449,25 @@ func (c *Configuration) Filesystem() *fs.Filesystem {
 	if c.fs == nil {
 		lfsdir, _ := c.Git.Get("lfs.storage")
 		cachedir, _ := c.Git.Get("lfs.cachedir")
+		var cacheMaxSize, cacheMaxFiles int64
+		if s, ok := c.Git.Get("lfs.cachemaxsize"); ok {
+			if v, err := humanize.ParseBytes(s); err == nil {
+				cacheMaxSize = int64(v)
+			}
+		}
+		if s, ok := c.Git.Get("lfs.cachemaxfiles"); ok {
+			if v, err := strconv.ParseInt(s, 10, 64); err == nil {
+				cacheMaxFiles = v
+			}
+		}
 		c.fs = fs.New(
 			c.Os,
 			c.LocalGitDir(),
 			c.LocalWorkingDir(),
 			lfsdir,
 			cachedir,
+			cacheMaxSize,
+			cacheMaxFiles,
 			c.RepositoryPermissions(false),
 		)
 	}

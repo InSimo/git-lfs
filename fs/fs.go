@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/git-lfs/git-lfs/v3/tools"
 	"github.com/git-lfs/git-lfs/v3/tr"
+	"github.com/insimo/cacheevict"
 	"github.com/rubyist/tracerx"
 )
 
@@ -42,9 +44,12 @@ type Filesystem struct {
 	GitStorageDir string   // parent of objects/lfs (may be same as GitDir but may not)
 	LFSStorageDir string   // parent of lfs objects and tmp dirs. Default: ".git/lfs"
 	CacheDir      string   // shared cache for downloaded LFS objects (optional, set via lfs.cachedir)
+	CacheMaxSize  int64    // maximum cache size in bytes (0 = unlimited)
+	CacheMaxFiles int64    // maximum number of files in cache (0 = unlimited)
 	ReferenceDirs []string // alternative local media dirs (relative to clone reference repo)
 	lfsobjdir     string
 	cacheobjdir   string
+	cacheHandler  *cacheevict.Handler
 	tmpdir        string
 	logdir        string
 	repoPerms     os.FileMode
@@ -222,6 +227,51 @@ func (f *Filesystem) CacheTempDir() string {
 	return d
 }
 
+// CacheHandler returns the cache eviction handler for the shared cache,
+// creating it lazily on first call. Returns nil if no cache directory is
+// configured. The handler tracks cache size, file count, and hit/miss
+// statistics, and performs automatic LRU eviction when limits are exceeded.
+func (f *Filesystem) CacheHandler() *cacheevict.Handler {
+	if !f.HasCache() {
+		return nil
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.cacheHandler != nil {
+		return f.cacheHandler
+	}
+
+	h, err := cacheevict.Open(cacheevict.Config{
+		BaseDir:   f.CacheObjectDir(),
+		MaxSize:   f.CacheMaxSize,
+		MaxFiles:  f.CacheMaxFiles,
+		SubdirPath: func(idx int) string {
+			return fmt.Sprintf("%02x/%02x", idx>>8, idx&0xff)
+		},
+		FilePrefix: func(relPath string) int {
+			parts := strings.SplitN(relPath, string(filepath.Separator), 3)
+			if len(parts) < 2 {
+				return 0
+			}
+			var a, b int
+			fmt.Sscanf(parts[0], "%02x", &a)
+			fmt.Sscanf(parts[1], "%02x", &b)
+			return a*256 + b
+		},
+		IsCachedFile: func(name string) bool {
+			return len(name) == 64 && oidRE.MatchString(name)
+		},
+	})
+	if err != nil {
+		tracerx.Printf("cache: failed to open eviction handler: %v", err)
+		return nil
+	}
+	f.cacheHandler = h
+	return f.cacheHandler
+}
+
 // ObjectReadPath returns the path to an existing object, checking the per-repo
 // storage first, then the shared cache. Returns the empty string if the object
 // is not found in either location.
@@ -279,6 +329,12 @@ func (f *Filesystem) Cleanup() error {
 	if f == nil {
 		return nil
 	}
+	f.mu.Lock()
+	if f.cacheHandler != nil {
+		f.cacheHandler.Close()
+		f.cacheHandler = nil
+	}
+	f.mu.Unlock()
 	return f.cleanupTmp()
 }
 
@@ -286,8 +342,9 @@ func (f *Filesystem) Cleanup() error {
 // path to the bare repo, workdir is the path to the repository working
 // directory, and lfsdir is the optional path to the `.git/lfs` directory.
 // cachedir is the optional path to a shared LFS object cache directory.
+// cacheMaxSize and cacheMaxFiles set eviction limits (0 = unlimited).
 // repoPerms is the permissions for directories in the repository.
-func New(env Environment, gitdir, workdir, lfsdir, cachedir string, repoPerms os.FileMode) *Filesystem {
+func New(env Environment, gitdir, workdir, lfsdir, cachedir string, cacheMaxSize, cacheMaxFiles int64, repoPerms os.FileMode) *Filesystem {
 	fs := &Filesystem{
 		GitStorageDir: resolveGitStorageDir(gitdir),
 	}
@@ -305,6 +362,8 @@ func New(env Environment, gitdir, workdir, lfsdir, cachedir string, repoPerms os
 	}
 
 	fs.CacheDir = cachedir
+	fs.CacheMaxSize = cacheMaxSize
+	fs.CacheMaxFiles = cacheMaxFiles
 	fs.repoPerms = repoPerms
 
 	return fs
