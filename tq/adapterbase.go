@@ -175,12 +175,29 @@ func (a *adapterBase) worker(workerNum int, ctx interface{}) {
 		}
 		a.Trace("xfer: adapter %q worker %d processing job for %q", a.Name(), workerNum, t.Oid)
 
+		// Track cache operations for downloads. BeforeStore is called
+		// before the transfer writes to t.Path, and AfterStore after,
+		// so that all adapter implementations (basic, SSH, custom)
+		// get consistent cache size tracking and eviction.
+		var cacheOldSize int64
+		var cacheTracking bool
+		if a.direction == Download {
+			if ch := a.fs.CacheHandler(); ch != nil {
+				cacheOldSize = ch.BeforeStore(t.Path)
+				cacheTracking = true
+			}
+		}
+
 		// Actual transfer happens here
 		var err error
 		if t.Size < 0 {
 			err = errors.New(tr.Tr.Get("object %q has invalid size (got: %d)", t.Oid, t.Size))
 		} else {
 			err = a.transferImpl.DoTransfer(ctx, t, a.cb, authCallback)
+		}
+
+		if cacheTracking && err == nil {
+			a.fs.CacheHandler().AfterStore(t.Path, cacheOldSize)
 		}
 
 		// Mark the job as completed, and alter all listeners

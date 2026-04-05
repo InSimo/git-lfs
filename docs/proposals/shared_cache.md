@@ -193,6 +193,11 @@ eviction via the [cacheevict](https://github.com/insimo/cacheevict) module:
 - A persistent `.cache-sizes` file in the cache objects directory tracks total
   size, file count, and per-partition counters using mmap'd atomic operations.
 - After each download completes, eviction is triggered if limits are exceeded.
+  The tracking hooks are centralized in the common transfer adapter base layer,
+  so all download methods (basic HTTP, SSH, custom transfer agents) are covered
+  automatically. Objects moved to the cache by other paths (post-push via
+  `lfs.cachetransferonpush`, or `git lfs prune --move-to-cache`) are also
+  tracked.
   The partition with the most files is selected and its oldest files (by mtime)
   are deleted until the partition is within budget.
 - Hit/miss statistics are tracked: cache hits (objects read from cache) and

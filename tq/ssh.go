@@ -278,14 +278,7 @@ func (a *SSHAdapter) doDownload(t *Transfer, workerNum int, f *os.File, cb Progr
 		return errors.New(tr.Tr.Get("can't close temporary file %q: %v", dlfilename, err))
 	}
 
-	var oldSize int64
-	if ch := a.fs.CacheHandler(); ch != nil {
-		oldSize = ch.BeforeStore(t.Path)
-	}
 	err = tools.RenameFileCopyPermissions(dlfilename, t.Path)
-	if ch := a.fs.CacheHandler(); ch != nil {
-		ch.AfterStore(t.Path, oldSize)
-	}
 	if _, err2 := os.Stat(t.Path); err2 == nil {
 		// Target file already exists, possibly was downloaded by other git-lfs process
 		return nil
