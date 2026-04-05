@@ -64,6 +64,8 @@ func (f *GitFilter) Smudge(writer io.Writer, ptr *Pointer, workingfile string, d
 
 	LinkOrCopyFromReference(f.cfg, ptr.Oid, ptr.Size)
 
+	// Check per-repo storage for the object.
+	readfile := mediafile
 	stat, statErr := os.Stat(mediafile)
 	if statErr == nil && stat != nil {
 		fileSize := stat.Size()
@@ -74,30 +76,55 @@ func (f *GitFilter) Smudge(writer io.Writer, ptr *Pointer, workingfile string, d
 		}
 	}
 
+	// If not in per-repo storage, check the shared cache.
+	if (statErr != nil || stat == nil) && f.fs.HasCache() {
+		cachefile := f.fs.CacheObjectPathname(ptr.Oid)
+		cacheStat, cacheStatErr := os.Stat(cachefile)
+		if cacheStatErr == nil && cacheStat != nil {
+			if cacheStat.Size() != ptr.Size {
+				tracerx.Printf("Removing %s, size %d is invalid", cachefile, cacheStat.Size())
+				os.RemoveAll(cachefile)
+			} else {
+				readfile = cachefile
+				stat = cacheStat
+				statErr = nil
+			}
+		}
+	}
+
+	// Downloads go to the shared cache when configured.
+	downloadfile := mediafile
+	if f.fs.HasCache() {
+		downloadfile, err = f.fs.CacheObjectPath(ptr.Oid)
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	var n int64
 
 	if ptr.Size == 0 {
 		return 0, nil
 	} else if statErr != nil || stat == nil {
 		if download {
-			n, err = f.downloadFile(writer, ptr, workingfile, mediafile, manifest, cb)
+			n, err = f.downloadFile(writer, ptr, workingfile, downloadfile, manifest, cb)
 
 			// In case of a cherry-pick the newly created commit is likely not yet
 			// be found in the history of a remote branch. Thus, the first attempt might fail.
 			if err != nil && f.cfg.SearchAllRemotesEnabled() {
 				tracerx.Printf("git: smudge: default remote failed. searching alternate remotes")
-				n, err = f.downloadFileFallBack(writer, ptr, workingfile, mediafile, manifest, cb)
+				n, err = f.downloadFileFallBack(writer, ptr, workingfile, downloadfile, manifest, cb)
 			}
 
 		} else {
 			return 0, errors.NewDownloadDeclinedError(statErr, tr.Tr.Get("smudge filter"))
 		}
 	} else {
-		n, err = f.readLocalFile(writer, ptr, mediafile, workingfile, cb)
+		n, err = f.readLocalFile(writer, ptr, readfile, workingfile, cb)
 	}
 
 	if err != nil {
-		return 0, errors.NewSmudgeError(err, ptr.Oid, mediafile)
+		return 0, errors.NewSmudgeError(err, ptr.Oid, readfile)
 	}
 
 	return n, nil

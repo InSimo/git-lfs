@@ -165,6 +165,9 @@ func (a *SSHAdapter) WorkerEnding(workerNum int, ctx interface{}) {
 
 func (a *SSHAdapter) tempDir() string {
 	// Shared with the basic download adapter.
+	if a.fs.HasCache() {
+		return a.fs.CacheTempDir()
+	}
 	d := filepath.Join(a.fs.LFSStorageDir, "incomplete")
 	if err := tools.MkdirAll(d, a.fs); err != nil {
 		return os.TempDir()

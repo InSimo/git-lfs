@@ -59,8 +59,26 @@ func delayedSmudge(gf *lfs.GitFilter, s *git.FilterProcessScanner, to io.Writer,
 	}
 
 	if !skip && filter.Allows(filename) {
-		if _, statErr := os.Stat(path); statErr != nil && ptr.Size != 0 {
-			q.Add(filename, path, ptr.Oid, ptr.Size, false, nil)
+		// Check per-repo storage, then shared cache.
+		found := false
+		if _, statErr := os.Stat(path); statErr == nil {
+			found = true
+		} else if cfg.Filesystem().HasCache() {
+			if cachePath := cfg.Filesystem().CacheObjectPathname(ptr.Oid); tools.FileExists(cachePath) {
+				found = true
+			}
+		}
+
+		if !found && ptr.Size != 0 {
+			// Download destination: cache when configured, otherwise per-repo.
+			dlPath := path
+			if cfg.Filesystem().HasCache() {
+				dlPath, err = cfg.Filesystem().CacheObjectPath(ptr.Oid)
+				if err != nil {
+					return 0, false, nil, err
+				}
+			}
+			q.Add(filename, dlPath, ptr.Oid, ptr.Size, false, nil)
 			return 0, true, ptr, nil
 		}
 

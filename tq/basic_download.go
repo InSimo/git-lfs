@@ -23,6 +23,11 @@ type basicDownloadAdapter struct {
 
 func (a *basicDownloadAdapter) tempDir() string {
 	// Shared with the SSH adapter.
+	// When a shared cache is configured, use its temp directory so that
+	// the final os.Rename stays on the same filesystem.
+	if a.fs.HasCache() {
+		return a.fs.CacheTempDir()
+	}
 	d := filepath.Join(a.fs.LFSStorageDir, "incomplete")
 	if err := tools.MkdirAll(d, a.fs); err != nil {
 		return os.TempDir()

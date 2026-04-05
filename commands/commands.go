@@ -143,7 +143,11 @@ func buildFilepathFilterWithPatternType(config *config.Configuration, includeArg
 }
 
 func downloadTransfer(p *lfs.WrappedPointer) (name, path, oid string, size int64, missing bool, err error) {
-	path, err = cfg.Filesystem().ObjectPath(p.Oid)
+	if cfg.Filesystem().HasCache() {
+		path, err = cfg.Filesystem().CacheObjectPath(p.Oid)
+	} else {
+		path, err = cfg.Filesystem().ObjectPath(p.Oid)
+	}
 	return p.Name, path, p.Oid, p.Size, false, err
 }
 
