@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -311,11 +312,13 @@ func New(env Environment, gitdir, workdir, lfsdir, cachedir string, repoPerms os
 
 func resolveReferenceDirs(env Environment, gitStorageDir string) []string {
 	var references []string
+	var alternates []string
 
 	envAlternates, ok := env.Get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
 	if ok {
 		splits := strings.Split(envAlternates, string(os.PathListSeparator))
 		for _, split := range splits {
+			alternates = append(alternates, split)
 			if dir, ok := existsAlternate(split); ok {
 				references = append(references, dir)
 			}
@@ -339,6 +342,7 @@ func resolveReferenceDirs(env Environment, gitStorageDir string) []string {
 				continue
 			}
 
+			alternates = append(alternates, text)
 			if dir, ok := existsAlternate(text); ok {
 				references = append(references, dir)
 			}
@@ -349,6 +353,17 @@ func resolveReferenceDirs(env Environment, gitStorageDir string) []string {
 				cloneReferencePath, err)
 		}
 	}
+
+	// Also check if any alternate's source repository has a shared
+	// cache directory configured (lfs.cachedir). This allows local
+	// clones to find objects that were downloaded to the source
+	// repo's cache.
+	for _, alt := range alternates {
+		if dir, ok := resolveCacheDirFromAlternate(alt); ok {
+			references = append(references, dir)
+		}
+	}
+
 	return references
 }
 
@@ -375,6 +390,52 @@ func existsAlternate(objs string) (string, bool) {
 	storage := filepath.Join(filepath.Dir(objs), "lfs", "objects")
 
 	if tools.DirExists(storage) {
+		return storage, true
+	}
+	return "", false
+}
+
+// resolveCacheDirFromAlternate reads the lfs.cachedir config from the
+// source repository that an alternate objects directory belongs to. If
+// the source repo has a cache configured and its objects directory
+// exists, the cache objects path is returned. This allows local clones
+// to find LFS objects stored in the source repo's shared cache.
+func resolveCacheDirFromAlternate(objs string) (string, bool) {
+	objs = strings.TrimSpace(objs)
+	if strings.HasPrefix(objs, "\"") {
+		unquote := strings.LastIndex(objs, "\"")
+		if unquote == 0 {
+			return "", false
+		}
+		var err error
+		objs, err = strconv.Unquote(objs[:unquote+1])
+		if err != nil {
+			return "", false
+		}
+	}
+
+	// Derive the source repo's git dir from the objects path.
+	// Alternates point to <gitdir>/objects, so the parent is the git dir.
+	gitDir := filepath.Dir(objs)
+	configPath := filepath.Join(gitDir, "config")
+	if !tools.FileExists(configPath) {
+		return "", false
+	}
+
+	cmd := exec.Command("git", "config", "--includes", "--file", configPath, "--get", "lfs.cachedir")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", false
+	}
+
+	cacheDir := strings.TrimSpace(string(out))
+	if cacheDir == "" {
+		return "", false
+	}
+
+	storage := filepath.Join(cacheDir, "objects")
+	if tools.DirExists(storage) {
+		tracerx.Printf("cache reference dir from alternate: %s", storage)
 		return storage, true
 	}
 	return "", false

@@ -255,6 +255,88 @@ func TestNewWithoutCacheDir(t *testing.T) {
 	assert.Equal(t, "", fs.CacheDir)
 }
 
+func TestResolveCacheDirFromAlternate(t *testing.T) {
+	tmp := t.TempDir()
+
+	// Create a source repo structure with a git config that has lfs.cachedir
+	sourceGitDir := filepath.Join(tmp, "source", ".git")
+	sourceObjDir := filepath.Join(sourceGitDir, "objects")
+	require.NoError(t, os.MkdirAll(sourceObjDir, 0755))
+
+	cacheDir := filepath.Join(tmp, "shared-cache")
+	cacheObjDir := filepath.Join(cacheDir, "objects")
+	require.NoError(t, os.MkdirAll(cacheObjDir, 0755))
+
+	// Write a git config with lfs.cachedir
+	configContent := "[lfs]\n\tcachedir = " + cacheDir + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(sourceGitDir, "config"), []byte(configContent), 0644))
+
+	// resolveCacheDirFromAlternate should find the cache objects dir
+	dir, ok := resolveCacheDirFromAlternate(sourceObjDir)
+	assert.True(t, ok)
+	assert.Equal(t, cacheObjDir, dir)
+}
+
+func TestResolveCacheDirFromAlternateNoConfig(t *testing.T) {
+	tmp := t.TempDir()
+
+	sourceGitDir := filepath.Join(tmp, "source", ".git")
+	sourceObjDir := filepath.Join(sourceGitDir, "objects")
+	require.NoError(t, os.MkdirAll(sourceObjDir, 0755))
+
+	// Write a git config without lfs.cachedir
+	configContent := "[core]\n\tbare = false\n"
+	require.NoError(t, os.WriteFile(filepath.Join(sourceGitDir, "config"), []byte(configContent), 0644))
+
+	_, ok := resolveCacheDirFromAlternate(sourceObjDir)
+	assert.False(t, ok)
+}
+
+func TestResolveCacheDirFromAlternateNoCacheDir(t *testing.T) {
+	tmp := t.TempDir()
+
+	sourceGitDir := filepath.Join(tmp, "source", ".git")
+	sourceObjDir := filepath.Join(sourceGitDir, "objects")
+	require.NoError(t, os.MkdirAll(sourceObjDir, 0755))
+
+	// Config points to a cache dir that doesn't exist
+	configContent := "[lfs]\n\tcachedir = /nonexistent/cache\n"
+	require.NoError(t, os.WriteFile(filepath.Join(sourceGitDir, "config"), []byte(configContent), 0644))
+
+	_, ok := resolveCacheDirFromAlternate(sourceObjDir)
+	assert.False(t, ok)
+}
+
+func TestResolveReferenceDirsWithCacheAlternate(t *testing.T) {
+	tmp := t.TempDir()
+
+	// Source repo with cache configured
+	sourceGitDir := filepath.Join(tmp, "source", ".git")
+	sourceObjDir := filepath.Join(sourceGitDir, "objects")
+	require.NoError(t, os.MkdirAll(sourceObjDir, 0755))
+
+	cacheDir := filepath.Join(tmp, "shared-cache")
+	cacheObjDir := filepath.Join(cacheDir, "objects")
+	require.NoError(t, os.MkdirAll(cacheObjDir, 0755))
+
+	configContent := "[lfs]\n\tcachedir = " + cacheDir + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(sourceGitDir, "config"), []byte(configContent), 0644))
+
+	// Clone repo with alternates pointing to source
+	cloneGitDir := filepath.Join(tmp, "clone", ".git")
+	cloneObjDir := filepath.Join(cloneGitDir, "objects", "info")
+	require.NoError(t, os.MkdirAll(cloneObjDir, 0755))
+
+	alternatesContent := sourceObjDir + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(cloneObjDir, "alternates"), []byte(alternatesContent), 0644))
+
+	env := &testEnv{}
+	refs := resolveReferenceDirs(env, cloneGitDir)
+
+	// Should include the source repo's cache objects dir
+	assert.Contains(t, refs, cacheObjDir)
+}
+
 type testEnv struct{}
 
 func (e *testEnv) Get(key string) (string, bool) {
