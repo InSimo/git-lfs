@@ -244,9 +244,9 @@ func (f *Filesystem) CacheHandler() *cacheevict.Handler {
 	}
 
 	h, err := cacheevict.Open(cacheevict.Config{
-		BaseDir:   f.CacheObjectDir(),
-		MaxSize:   f.CacheMaxSize,
-		MaxFiles:  f.CacheMaxFiles,
+		BaseDir:  f.CacheObjectDir(),
+		MaxSize:  f.CacheMaxSize,
+		MaxFiles: f.CacheMaxFiles,
 		SubdirPath: func(idx int) string {
 			return fmt.Sprintf("%02x/%02x", idx>>8, idx&0xff)
 		},

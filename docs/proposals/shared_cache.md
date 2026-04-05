@@ -168,6 +168,26 @@ This modifies the new clone's `.git/config` automatically, which may be
 unexpected in some workflows. It is idempotent: it only sets the config if
 not already configured at any level.
 
+## Automatic eviction
+
+When `lfs.cachemaxsize` or `lfs.cachemaxfiles` is set, the cache uses automatic
+LRU (Least Recently Used) eviction via the
+[cacheevict](https://github.com/insimo/cacheevict) module:
+
+- A persistent `.cache-sizes` file in the cache objects directory tracks total
+  size, file count, and per-partition counters using mmap'd atomic operations.
+- After each download completes, eviction is triggered if limits are exceeded.
+  The partition with the most files is selected and its oldest files (by mtime)
+  are deleted until the partition is within budget.
+- Hit/miss statistics are tracked: cache hits (objects read from cache) and
+  misses (objects downloaded) are visible via `git lfs env`.
+- Reading a cached object updates its mtime, keeping frequently-used objects
+  from being evicted.
+
+The eviction handler is cross-process safe: multiple git-lfs processes sharing
+the same cache coordinate via atomic operations on the mmap'd file, with a
+non-blocking eviction lock that detects dead processes.
+
 ## Concurrent access
 
 Multiple processes may read from and write to the shared cache simultaneously.
@@ -179,4 +199,6 @@ Safety is ensured by:
   succeeds if the file already exists.
 - The cache temp directory is on the same filesystem as the cache objects
   directory, ensuring `os.Rename` is atomic.
+- The eviction handler uses lock-free atomic counters for size and file tracking,
+  and a non-blocking CAS lock for eviction coordination.
 - Reads are naturally safe since LFS objects are immutable.

@@ -149,6 +149,19 @@ storage into the shared cache. This reduces per-repository disk usage
 for workflows that push frequently.
 +
 Default: `false`.
+* `lfs.cachemaxsize`
++
+Maximum total size of the shared cache. Accepts human-readable sizes
+(e.g., `10G`, `500M`, `1T`). When the cache exceeds this limit,
+the least recently used objects are automatically evicted.
++
+Default: not set (unlimited).
+* `lfs.cachemaxfiles`
++
+Maximum number of files in the shared cache. When the cache exceeds
+this limit, the least recently used objects are automatically evicted.
++
+Default: not set (unlimited).
 * `lfs.largefilewarning`
 +
 Warn when a file is 4 GiB or larger. Such files will be corrupted when

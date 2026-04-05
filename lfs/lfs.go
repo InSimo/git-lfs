@@ -67,6 +67,17 @@ func Environ(cfg *config.Configuration, manifest tq.Manifest, envOverrides map[s
 		fmt.Sprintf("DownloadTransfers=%s", strings.Join(dltransfers, ",")),
 		fmt.Sprintf("UploadTransfers=%s", strings.Join(ultransfers, ",")),
 	)
+	if ch := cfg.Filesystem().CacheHandler(); ch != nil {
+		env = append(env,
+			fmt.Sprintf("LfsCacheMaxSize=%d", cfg.Filesystem().CacheMaxSize),
+			fmt.Sprintf("LfsCacheMaxFiles=%d", cfg.Filesystem().CacheMaxFiles),
+			fmt.Sprintf("LfsCacheTotalSize=%d", ch.TotalSize()),
+			fmt.Sprintf("LfsCacheTotalFiles=%d", ch.TotalFiles()),
+			fmt.Sprintf("LfsCacheHits=%d", ch.Hits()),
+			fmt.Sprintf("LfsCacheMisses=%d", ch.Misses()),
+			fmt.Sprintf("LfsCacheHitRatio=%.2f", ch.HitRatio()),
+		)
+	}
 	if len(cfg.FetchExcludePaths()) > 0 {
 		env = append(env, fmt.Sprintf("FetchExclude=%s", strings.Join(cfg.FetchExcludePaths(), ", ")))
 	}
