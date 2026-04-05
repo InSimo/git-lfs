@@ -229,10 +229,12 @@ func (f *Filesystem) CacheTempDir() string {
 
 // CacheHandler returns the cache eviction handler for the shared cache,
 // creating it lazily on first call. Returns nil if no cache directory is
-// configured. The handler tracks cache size, file count, and hit/miss
-// statistics, and performs automatic LRU eviction when limits are exceeded.
+// configured or if neither lfs.cachemaxsize nor lfs.cachemaxfiles is set.
+// The handler uses mmap for cross-process atomic counters, which may not
+// be supported on all filesystems (e.g., NFS/CIFS), so it is only
+// initialized when eviction limits are actually configured.
 func (f *Filesystem) CacheHandler() *cacheevict.Handler {
-	if !f.HasCache() {
+	if !f.HasCache() || (f.CacheMaxSize == 0 && f.CacheMaxFiles == 0) {
 		return nil
 	}
 

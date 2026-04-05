@@ -170,9 +170,9 @@ not already configured at any level.
 
 ## Automatic eviction
 
-When `lfs.cachemaxsize` or `lfs.cachemaxfiles` is set, the cache uses automatic
-LRU (Least Recently Used) eviction via the
-[cacheevict](https://github.com/insimo/cacheevict) module:
+By default, the shared cache grows without limit. When `lfs.cachemaxsize` or
+`lfs.cachemaxfiles` is set, the cache uses automatic LRU (Least Recently Used)
+eviction via the [cacheevict](https://github.com/insimo/cacheevict) module:
 
 - A persistent `.cache-sizes` file in the cache objects directory tracks total
   size, file count, and per-partition counters using mmap'd atomic operations.
@@ -187,6 +187,17 @@ LRU (Least Recently Used) eviction via the
 The eviction handler is cross-process safe: multiple git-lfs processes sharing
 the same cache coordinate via atomic operations on the mmap'd file, with a
 non-blocking eviction lock that detects dead processes.
+
+The cacheevict module is only activated when at least one limit is configured.
+When neither `lfs.cachemaxsize` nor `lfs.cachemaxfiles` is set (the default),
+no mmap file is created and the shared cache operates without any eviction
+or statistics tracking.
+
+Note: the mmap'd coordination file is designed for single-machine use. A cache
+directory on a network filesystem (NFS, CIFS) works fine when accessed from a
+single machine, but the eviction limits must not be set if the same cache
+directory is shared between multiple machines, as cross-machine mmap coherency
+is not guaranteed. In that case, cache eviction should be handled externally.
 
 ## Concurrent access
 

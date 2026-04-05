@@ -155,13 +155,20 @@ Maximum total size of the shared cache. Accepts human-readable sizes
 (e.g., `10G`, `500M`, `1T`). When the cache exceeds this limit,
 the least recently used objects are automatically evicted.
 +
-Default: not set (unlimited).
+Eviction uses a persistent mmap'd file for cross-process coordination.
+The cache directory must not be shared between multiple machines (e.g.,
+via NFS or CIFS); for multi-machine setups, leave this unset and handle
+cache eviction externally.
++
+Default: not set (unlimited, no eviction).
 * `lfs.cachemaxfiles`
 +
 Maximum number of files in the shared cache. When the cache exceeds
 this limit, the least recently used objects are automatically evicted.
 +
-Default: not set (unlimited).
+Same requirements as `lfs.cachemaxsize`.
++
+Default: not set (unlimited, no eviction).
 * `lfs.largefilewarning`
 +
 Warn when a file is 4 GiB or larger. Such files will be corrupted when
