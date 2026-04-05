@@ -416,6 +416,14 @@ func (c *Configuration) LFSObjectDir() string {
 	return c.Filesystem().LFSObjectDir()
 }
 
+func (c *Configuration) LFSCacheDir() string {
+	return c.Filesystem().CacheDir
+}
+
+func (c *Configuration) CacheTransferOnPush() bool {
+	return c.Git.Bool("lfs.cachetransferonpush", false)
+}
+
 func (c *Configuration) LFSObjectExists(oid string, size int64) bool {
 	return c.Filesystem().ObjectExists(oid, size)
 }
