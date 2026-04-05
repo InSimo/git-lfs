@@ -342,11 +342,20 @@ func (c *uploadContext) uploadTransfer(p *lfs.WrappedPointer) (*tq.Transfer, err
 		return nil, errors.Wrap(err, tr.Tr.Get("Error uploading file %s (%s)", filename, oid))
 	}
 
-	// Skip the object if its corresponding file does not exist in
-	// .git/lfs/objects/.
+	// Check per-repo storage first, then the shared cache.
 	if _, err := os.Stat(localMediaPath); err != nil {
 		if os.IsNotExist(err) {
-			missing = !c.allowMissing
+			// Try the shared cache before marking as missing.
+			if cfg.Filesystem().HasCache() {
+				cachePath := cfg.Filesystem().CacheObjectPathname(oid)
+				if _, cacheErr := os.Stat(cachePath); cacheErr == nil {
+					localMediaPath = cachePath
+				} else {
+					missing = !c.allowMissing
+				}
+			} else {
+				missing = !c.allowMissing
+			}
 		} else {
 			return nil, errors.Wrap(err, tr.Tr.Get("Error uploading file %s (%s)", filename, oid))
 		}
