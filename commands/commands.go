@@ -23,6 +23,7 @@ import (
 	"github.com/git-lfs/git-lfs/v3/tools"
 	"github.com/git-lfs/git-lfs/v3/tq"
 	"github.com/git-lfs/git-lfs/v3/tr"
+	"github.com/rubyist/tracerx"
 )
 
 // Populate man pages
@@ -323,9 +324,64 @@ func setupRepository() {
 			err, tr.Tr.Get("Could not determine bareness")))
 	}
 	verifyRepositoryVersion()
+	propagateCacheDirFromAlternates()
 
 	if !bare {
 		changeToWorkingCopy()
+	}
+}
+
+// propagateCacheDirFromAlternates copies the lfs.cachedir setting from a
+// source repository when the current repository was cloned locally (and
+// therefore has alternates). This is idempotent: it only sets the config
+// if lfs.cachedir is not already configured.
+func propagateCacheDirFromAlternates() {
+	if cfg.LFSCacheDir() != "" {
+		return
+	}
+
+	alternatesPath := filepath.Join(cfg.LocalGitStorageDir(), "objects", "info", "alternates")
+	if !tools.FileExists(alternatesPath) {
+		return
+	}
+
+	data, err := os.ReadFile(alternatesPath)
+	if err != nil {
+		return
+	}
+
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		// Derive the source repo's git dir from the objects path.
+		gitDir := filepath.Dir(line)
+		configPath := filepath.Join(gitDir, "config")
+		if !tools.FileExists(configPath) {
+			continue
+		}
+
+		cmd, err := subprocess.ExecCommand("git", "config", "--includes", "--file", configPath, "--get", "lfs.cachedir")
+		if err != nil {
+			continue
+		}
+		out, err := subprocess.Output(cmd)
+		if err != nil {
+			continue
+		}
+
+		cacheDir := strings.TrimSpace(out)
+		if cacheDir == "" {
+			continue
+		}
+
+		if tools.DirExists(cacheDir) {
+			tracerx.Printf("propagating lfs.cachedir=%s from alternate %s", cacheDir, line)
+			cfg.SetGitLocalKey("lfs.cachedir", cacheDir)
+			return
+		}
 	}
 }
 
