@@ -97,6 +97,10 @@ and stdout streams. No file content is communicated on these streams, only
 request / response metadata. The metadata exchanged is always in JSON format.
 External files will be referenced when actual content is exchanged.
 
+Both sides must ignore any unrecognized fields in JSON messages. This allows
+the protocol to be extended with new optional fields without breaking existing
+implementations.
+
 ### Line Delimited JSON
 
 Because multiple JSON messages will be exchanged on the same stream it's useful
@@ -123,7 +127,7 @@ the configuration.
 The message will look like this:
 
 ```json
-{ "event": "init", "operation": "download", "remote": "origin", "concurrent": true, "concurrenttransfers": 3 }
+{ "event": "init", "operation": "download", "remote": "origin", "concurrent": true, "concurrenttransfers": 3, "supportspipelined": true }
 ```
 
 * `event`: Always `init` to identify this message
@@ -136,6 +140,10 @@ The message will look like this:
 * `concurrenttransfers`: reflects the value of `lfs.concurrenttransfers`, for if
   the transfer process wants to implement its own concurrency and wants to
   respect this setting.
+* `supportspipelined`: `true` when git-lfs supports pipelined mode (see below)
+  and `concurrent` is also `true`. `false` when `concurrent` is `false`. The
+  agent can use this to decide whether to request pipelined mode in its
+  response. Absent in older git-lfs versions.
 
 The transfer process should use the information it needs from the initiation
 structure, and also perform any one-off setup tasks it needs to do. It should

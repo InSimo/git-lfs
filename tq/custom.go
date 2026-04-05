@@ -88,12 +88,13 @@ type customAdapterInitRequest struct {
 	Remote              string `json:"remote"`
 	Concurrent          bool   `json:"concurrent"`
 	ConcurrentTransfers int    `json:"concurrenttransfers"`
+	SupportsPipelined   bool   `json:"supportspipelined"`
 }
 
 func NewCustomAdapterInitRequest(
 	op string, remote string, concurrent bool, concurrentTransfers int,
 ) *customAdapterInitRequest {
-	return &customAdapterInitRequest{"init", op, remote, concurrent, concurrentTransfers}
+	return &customAdapterInitRequest{"init", op, remote, concurrent, concurrentTransfers, concurrent}
 }
 
 type customAdapterTransferRequest struct {
