@@ -117,6 +117,22 @@ are successfully pushed to a remote are moved from per-repo storage into the
 shared cache. This is useful for CI workers that continuously push data and
 would otherwise accumulate unbounded per-repo storage.
 
+## Known limitations
+
+### Local clones and lfs.cachedir
+
+When `lfs.cachedir` is configured, downloaded objects are stored only in the
+shared cache and not in per-repo storage. If a new repository is cloned locally
+from such a repository (e.g., `git clone /path/to/repo`), the new clone will
+not have `lfs.cachedir` configured unless the setting is in the global or
+system git config. Without access to the cache, the new clone will be missing
+LFS objects, and checkout or fetch operations will fail for those objects.
+
+If local clones are part of the workflow, it is recommended to set `lfs.cachedir`
+in the global git config (`~/.gitconfig`) so that all clones automatically
+inherit access to the cache. Otherwise, `lfs.cachedir` must be configured in
+the new repository before checking out LFS files.
+
 ## Concurrent access
 
 Multiple processes may read from and write to the shared cache simultaneously.
