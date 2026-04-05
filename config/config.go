@@ -439,11 +439,13 @@ func (c *Configuration) Filesystem() *fs.Filesystem {
 
 	if c.fs == nil {
 		lfsdir, _ := c.Git.Get("lfs.storage")
+		cachedir, _ := c.Git.Get("lfs.cachedir")
 		c.fs = fs.New(
 			c.Os,
 			c.LocalGitDir(),
 			c.LocalWorkingDir(),
 			lfsdir,
+			cachedir,
 			c.RepositoryPermissions(false),
 		)
 	}

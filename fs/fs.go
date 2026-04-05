@@ -40,8 +40,10 @@ type Object struct {
 type Filesystem struct {
 	GitStorageDir string   // parent of objects/lfs (may be same as GitDir but may not)
 	LFSStorageDir string   // parent of lfs objects and tmp dirs. Default: ".git/lfs"
+	CacheDir      string   // shared cache for downloaded LFS objects (optional, set via lfs.cachedir)
 	ReferenceDirs []string // alternative local media dirs (relative to clone reference repo)
 	lfsobjdir     string
+	cacheobjdir   string
 	tmpdir        string
 	logdir        string
 	repoPerms     os.FileMode
@@ -69,7 +71,13 @@ func (f *Filesystem) ObjectExists(oid string, size int64) bool {
 	if size == 0 {
 		return true
 	}
-	return tools.FileExistsOfSize(f.ObjectPathname(oid), size)
+	if tools.FileExistsOfSize(f.ObjectPathname(oid), size) {
+		return true
+	}
+	if f.HasCache() {
+		return tools.FileExistsOfSize(f.CacheObjectPathname(oid), size)
+	}
+	return false
 }
 
 func (f *Filesystem) ObjectPath(oid string) (string, error) {
@@ -152,6 +160,84 @@ func (f *Filesystem) ObjectReferencePaths(oid string) []string {
 	return paths
 }
 
+// HasCache returns true if a shared cache directory is configured.
+func (f *Filesystem) HasCache() bool {
+	return f.CacheDir != ""
+}
+
+// CacheObjectPath returns the path to an object in the shared cache directory,
+// creating intermediate directories as needed. This is used when writing
+// downloaded objects to the cache.
+func (f *Filesystem) CacheObjectPath(oid string) (string, error) {
+	if len(oid) < 4 {
+		return "", errors.New(tr.Tr.Get("too short object ID: %q", oid))
+	}
+	if oid == EmptyObjectSHA256 {
+		return os.DevNull, nil
+	}
+	dir := f.cacheObjectDir(oid)
+	if err := tools.MkdirAll(dir, f); err != nil {
+		return "", errors.New(tr.Tr.Get("error trying to create cache storage directory in %q: %s", dir, err))
+	}
+	return filepath.Join(dir, oid), nil
+}
+
+// CacheObjectPathname returns the path to an object in the shared cache
+// directory without creating any directories. This is used for read-only
+// existence checks.
+func (f *Filesystem) CacheObjectPathname(oid string) string {
+	if oid == EmptyObjectSHA256 {
+		return os.DevNull
+	}
+	return filepath.Join(f.cacheObjectDir(oid), oid)
+}
+
+func (f *Filesystem) cacheObjectDir(oid string) string {
+	return filepath.Join(f.CacheObjectDir(), oid[0:2], oid[2:4])
+}
+
+// CacheObjectDir returns the root objects directory within the shared cache,
+// creating it if necessary.
+func (f *Filesystem) CacheObjectDir() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if len(f.cacheobjdir) == 0 {
+		f.cacheobjdir = filepath.Join(f.CacheDir, "objects")
+		tools.MkdirAll(f.cacheobjdir, f)
+	}
+
+	return f.cacheobjdir
+}
+
+// CacheTempDir returns the temporary directory within the shared cache,
+// creating it if necessary. Downloads use this so that the final rename
+// stays on the same filesystem.
+func (f *Filesystem) CacheTempDir() string {
+	d := filepath.Join(f.CacheDir, "tmp")
+	if err := tools.MkdirAll(d, f); err != nil {
+		return os.TempDir()
+	}
+	return d
+}
+
+// ObjectReadPath returns the path to an existing object, checking the per-repo
+// storage first, then the shared cache. Returns the empty string if the object
+// is not found in either location.
+func (f *Filesystem) ObjectReadPath(oid string) string {
+	p := f.ObjectPathname(oid)
+	if tools.FileExists(p) {
+		return p
+	}
+	if f.HasCache() {
+		p = f.CacheObjectPathname(oid)
+		if tools.FileExists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
 func (f *Filesystem) LFSObjectDir() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -198,8 +284,9 @@ func (f *Filesystem) Cleanup() error {
 // New initializes a new *Filesystem with the given directories. gitdir is the
 // path to the bare repo, workdir is the path to the repository working
 // directory, and lfsdir is the optional path to the `.git/lfs` directory.
+// cachedir is the optional path to a shared LFS object cache directory.
 // repoPerms is the permissions for directories in the repository.
-func New(env Environment, gitdir, workdir, lfsdir string, repoPerms os.FileMode) *Filesystem {
+func New(env Environment, gitdir, workdir, lfsdir, cachedir string, repoPerms os.FileMode) *Filesystem {
 	fs := &Filesystem{
 		GitStorageDir: resolveGitStorageDir(gitdir),
 	}
@@ -216,6 +303,7 @@ func New(env Environment, gitdir, workdir, lfsdir string, repoPerms os.FileMode)
 		fs.LFSStorageDir = filepath.Join(fs.GitStorageDir, lfsdir)
 	}
 
+	fs.CacheDir = cachedir
 	fs.repoPerms = repoPerms
 
 	return fs
