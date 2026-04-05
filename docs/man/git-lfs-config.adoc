@@ -137,11 +137,8 @@ The cache is always safe to prune or evict, as every object in it was
 downloaded from a remote and can be re-downloaded.
 +
 Must be an absolute path. Multiple repositories may share the same
-cache directory safely. Note that local clones of a repository using
-this setting will not have access to cached objects unless they also
-have `lfs.cachedir` configured. If local clones are part of the
-workflow, it is recommended to set this in the global git config
-(`~/.gitconfig`).
+cache directory safely. Local clones automatically discover and
+propagate this setting from the source repository via alternates.
 +
 Default: not set (no shared cache).
 * `lfs.cachetransferonpush`

@@ -117,21 +117,25 @@ are successfully pushed to a remote are moved from per-repo storage into the
 shared cache. This is useful for CI workers that continuously push data and
 would otherwise accumulate unbounded per-repo storage.
 
-## Known limitations
+## Local clones
 
-### Local clones and lfs.cachedir
+When a repository using `lfs.cachedir` is cloned locally (`git clone --local`,
+`--shared`, or `--reference`), two mechanisms ensure the new clone can access
+cached objects:
 
-When `lfs.cachedir` is configured, downloaded objects are stored only in the
-shared cache and not in per-repo storage. If a new repository is cloned locally
-from such a repository (e.g., `git clone /path/to/repo`), the new clone will
-not have `lfs.cachedir` configured unless the setting is in the global or
-system git config. Without access to the cache, the new clone will be missing
-LFS objects, and checkout or fetch operations will fail for those objects.
+1. **Alternate discovery:** Git creates an alternates file pointing to the
+   source repo's objects. Git LFS reads the source repo's `lfs.cachedir`
+   config and adds its objects directory to the reference dirs, allowing
+   `LinkOrCopyFromReference` to find and copy cached objects into the new
+   clone's per-repo storage.
 
-If local clones are part of the workflow, it is recommended to set `lfs.cachedir`
-in the global git config (`~/.gitconfig`) so that all clones automatically
-inherit access to the cache. Otherwise, `lfs.cachedir` must be configured in
-the new repository before checking out LFS files.
+2. **Config propagation:** On the first git-lfs command in the new clone,
+   if `lfs.cachedir` is not already configured, git-lfs reads the source
+   repo's setting from the alternates and sets it in the new clone's local
+   git config. This gives the new clone full shared cache support
+   permanently.
+
+These mechanisms work automatically and require no manual configuration.
 
 ## Concurrent access
 
