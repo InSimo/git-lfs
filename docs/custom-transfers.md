@@ -151,12 +151,41 @@ Or if there was an error:
 { "error": { "code": 32, "message": "Some init failure message" } }
 ```
 
+##### Pipelined mode
+
+If the transfer process can handle multiple concurrent transfers on a single
+stdin/stdout connection, it can request **pipelined mode** by including
+`"pipelined": true` in the init response:
+
+```json
+{ "pipelined": true }
+```
+
+When pipelined mode is negotiated:
+
+* git-lfs spawns only **one** process instead of `concurrenttransfers` processes
+* Multiple transfer requests may be sent before prior transfers complete
+* The process must handle concurrent transfers and may send progress and
+  completion messages for different OIDs in any order
+* All responses must include the `oid` field so git-lfs can dispatch them to
+  the correct transfer
+
+This is useful for transfer agents that manage their own internal concurrency
+(e.g., connection pooling, multiplexed protocols) and want to avoid the
+overhead of multiple process instances.
+
+If the process does not include `"pipelined": true` in the init response (or
+responds with `{}`), git-lfs falls back to the default behavior of spawning
+multiple processes. Old versions of git-lfs ignore the `pipelined` field, so
+agents that set it remain backward compatible.
+
 #### Stage 2: 0..N Transfers
 
 After the initiation exchange, git-lfs will send any number of transfer
-requests to the stdin of the transfer process, in a serial sequence. Once a
-transfer request is sent to the process, it awaits a completion response before
-sending the next request.
+requests to the stdin of the transfer process. In the default (non-pipelined)
+mode, requests are sent in a serial sequence: once a transfer request is sent
+to the process, git-lfs awaits a completion response before sending the next
+request. In pipelined mode, multiple requests may be in flight simultaneously.
 
 ##### Uploads
 
