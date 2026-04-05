@@ -132,6 +132,22 @@ are successfully pushed to a remote are moved from per-repo storage into the
 shared cache. This is useful for CI workers that continuously push data and
 would otherwise accumulate unbounded per-repo storage.
 
+## Migrating existing repositories
+
+To move existing LFS objects from per-repo storage into the shared cache,
+use `git lfs prune --move-to-cache`. This reuses the standard prune retain
+logic: objects that are referenced by current/recent/unpushed refs are kept
+in per-repo storage, while everything else is moved to the cache.
+
+To move all pushed objects (leaving only unpushed/stashed/index objects in
+per-repo storage):
+
+```
+git lfs prune --move-to-cache --force
+```
+
+Use `--dry-run` to preview what would be moved without making changes.
+
 ## Local clones
 
 When `lfs.cachedir` is configured per-repo (not globally), a local clone

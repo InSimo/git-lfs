@@ -80,6 +80,12 @@ gitignore(5).
 `--verbose`::
 `-v`::
   Report the full detail of what is/would be deleted.
+`--move-to-cache`::
+  Instead of deleting pruneable objects, move them to the shared cache
+  directory (`lfs.cachedir`). This is useful for migrating an existing
+  repository to use the shared cache without re-downloading objects.
+  Combined with `--force`, only unpushed objects remain in per-repo
+  storage. Requires `lfs.cachedir` to be configured.
 
 == RECENT FILES
 

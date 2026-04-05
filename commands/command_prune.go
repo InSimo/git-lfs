@@ -34,6 +34,7 @@ var (
 	pruneVerifyUnreachableArg      bool
 	pruneDoNotVerifyUnreachableArg bool
 	pruneWhenUnverifiedArg         string
+	pruneMoveToCacheArg            bool
 )
 
 func pruneCommand(cmd *cobra.Command, args []string) {
@@ -57,9 +58,13 @@ func pruneCommand(cmd *cobra.Command, args []string) {
 		Exit(tr.Tr.Get("Invalid value for --when-unverified: %s", pruneWhenUnverifiedArg))
 	}
 
+	if pruneMoveToCacheArg && cfg.LFSCacheDir() == "" {
+		Exit(tr.Tr.Get("--move-to-cache requires lfs.cachedir to be configured"))
+	}
+
 	fetchPruneConfig.PruneRecent = pruneRecentArg || pruneForceArg
 	fetchPruneConfig.PruneForce = pruneForceArg
-	prune(fetchPruneConfig, verify, verifyUnreachable, continueWhenUnverified, pruneDryRunArg, pruneVerboseArg)
+	prune(fetchPruneConfig, verify, verifyUnreachable, continueWhenUnverified, pruneDryRunArg, pruneVerboseArg, pruneMoveToCacheArg)
 }
 
 type PruneProgressType int
@@ -78,7 +83,7 @@ type PruneProgress struct {
 }
 type PruneProgressChan chan PruneProgress
 
-func prune(fetchPruneConfig lfs.FetchPruneConfig, verifyRemote, verifyUnreachable, continueWhenUnverified, dryRun, verbose bool) {
+func prune(fetchPruneConfig lfs.FetchPruneConfig, verifyRemote, verifyUnreachable, continueWhenUnverified, dryRun, verbose, moveToCache bool) {
 	localObjects := make([]fs.Object, 0, 100)
 	retainedObjects := tools.NewStringSetWithCapacity(100)
 
@@ -224,7 +229,11 @@ func prune(fetchPruneConfig lfs.FetchPruneConfig, verifyRemote, verifyUnreachabl
 	logVerboseOutput(logger, verboseOutput, len(prunableObjects), totalSize, dryRun)
 
 	if !dryRun {
-		pruneDeleteFiles(prunableObjects, logger)
+		if moveToCache {
+			pruneMoveToCache(prunableObjects, logger)
+		} else {
+			pruneDeleteFiles(prunableObjects, logger)
+		}
 	}
 }
 
@@ -370,6 +379,55 @@ func pruneDeleteFiles(prunableObjects []string, logger *tasklog.Logger) {
 	if problems.Len() > 0 {
 		LoggedError(errors.New(tr.Tr.Get("failed to delete some files")), problems.String())
 		Exit(tr.Tr.Get("Prune failed, see errors above"))
+	}
+}
+
+func pruneMoveToCache(prunableObjects []string, logger *tasklog.Logger) {
+	task := logger.Percentage(tr.Tr.Get("Moving objects to cache"), uint64(len(prunableObjects)))
+	defer task.Complete()
+
+	var problems bytes.Buffer
+	var movedFiles int
+	fs := cfg.Filesystem()
+	for _, oid := range prunableObjects {
+		localFile := fs.ObjectPathname(oid)
+		if _, err := os.Stat(localFile); err != nil {
+			continue
+		}
+
+		cachePath, err := fs.CacheObjectPath(oid)
+		if err != nil {
+			problems.WriteString(tr.Tr.Get("Unable to determine cache path for %v: %v", oid, err))
+			problems.WriteRune('\n')
+			continue
+		}
+
+		if tools.FileExists(cachePath) {
+			// Already in cache, just remove the per-repo copy.
+			os.Remove(localFile)
+			movedFiles++
+			task.Count(1)
+			continue
+		}
+
+		var oldSize int64
+		if ch := fs.CacheHandler(); ch != nil {
+			oldSize = ch.BeforeStore(cachePath)
+		}
+		if err := tools.RenameFileCopyPermissions(localFile, cachePath); err != nil {
+			problems.WriteString(tr.Tr.Get("Failed to move %v to cache: %v", oid, err))
+			problems.WriteRune('\n')
+			continue
+		}
+		if ch := fs.CacheHandler(); ch != nil {
+			ch.AfterStore(cachePath, oldSize)
+		}
+		movedFiles++
+		task.Count(1)
+	}
+	if problems.Len() > 0 {
+		LoggedError(errors.New(tr.Tr.Get("failed to move some files to cache")), problems.String())
+		Exit(tr.Tr.Get("Prune --move-to-cache failed, see errors above"))
 	}
 }
 
@@ -613,5 +671,6 @@ func init() {
 		cmd.Flags().BoolVar(&pruneVerifyUnreachableArg, "verify-unreachable", false, "When using --verify-remote, additionally verify unreachable LFS files before deleting.")
 		cmd.Flags().BoolVar(&pruneDoNotVerifyUnreachableArg, "no-verify-unreachable", false, "Override lfs.pruneverifyunreachablealways and don't verify unreachable objects")
 		cmd.Flags().StringVar(&pruneWhenUnverifiedArg, "when-unverified", "halt", "halt|continue the execution when objects are not found on the remote")
+		cmd.Flags().BoolVar(&pruneMoveToCacheArg, "move-to-cache", false, "Move pruneable objects to the shared cache instead of deleting them")
 	})
 }
