@@ -32,7 +32,13 @@ are only referenced by orphaned commits are always deleted.
 
 Note: you should not run `git lfs prune` if you have different
 repositories sharing the same custom storage directory; see
-git-lfs-config(5) for more details about `lfs.storage` option.
+git-lfs-config(5) for more details about `lfs.storage` option. Consider
+using `lfs.cachedir` instead for safely sharing downloaded objects across
+repositories.
+
+Prune only affects objects in the per-repository LFS storage directory.
+Objects in the shared cache directory (`lfs.cachedir`) are not touched by
+prune.
 
 In your Git configuration or in a `.lfsconfig` file, you may set
 `lfs.fetchexclude` to a comma-separated list of paths. If

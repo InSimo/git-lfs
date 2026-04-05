@@ -120,9 +120,34 @@ Allow override LFS storage directory. Non-absolute path is relativized
 to inside of Git repository directory (usually `.git`).
 +
 Note: you should not run `git lfs prune` if you have different
-repositories sharing the same storage directory.
+repositories sharing the same storage directory. Consider using
+`lfs.cachedir` instead for safely sharing downloaded objects across
+repositories.
 +
 Default: `lfs` in Git repository directory (usually `.git/lfs`).
+* `lfs.cachedir`
++
+Set a shared cache directory for LFS objects downloaded from remote
+servers. When set, downloaded objects are stored in the cache directory
+instead of the per-repository LFS storage. Objects created locally
+(via `git add`) remain in per-repository storage.
++
+Object lookups check per-repository storage first, then the cache.
+The cache is always safe to prune or evict, as every object in it was
+downloaded from a remote and can be re-downloaded.
++
+Must be an absolute path. Multiple repositories may share the same
+cache directory safely.
++
+Default: not set (no shared cache).
+* `lfs.cachetransferonpush`
++
+When set to `true` and `lfs.cachedir` is configured, objects that have
+been successfully pushed to a remote are moved from per-repository
+storage into the shared cache. This reduces per-repository disk usage
+for workflows that push frequently.
++
+Default: `false`.
 * `lfs.largefilewarning`
 +
 Warn when a file is 4 GiB or larger. Such files will be corrupted when
