@@ -120,6 +120,12 @@ func (f *GitFilter) Smudge(writer io.Writer, ptr *Pointer, workingfile string, d
 			return 0, errors.NewDownloadDeclinedError(statErr, tr.Tr.Get("smudge filter"))
 		}
 	} else {
+		// Mark cache hit for LRU tracking and statistics.
+		if readfile != mediafile {
+			if ch := f.fs.CacheHandler(); ch != nil {
+				ch.UseFile(readfile)
+			}
+		}
 		n, err = f.readLocalFile(writer, ptr, readfile, workingfile, cb)
 	}
 

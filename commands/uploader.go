@@ -83,8 +83,14 @@ func (c *uploadContext) moveToCacheAfterPush(watch <-chan *tq.Transfer) {
 			continue
 		}
 
+		var oldSize int64
+		if ch := fs.CacheHandler(); ch != nil {
+			oldSize = ch.BeforeStore(cachePath)
+		}
 		if err := tools.RenameFileCopyPermissions(localPath, cachePath); err != nil {
 			tracerx.Printf("cache: failed to move %s to cache: %v", t.Oid, err)
+		} else if ch := fs.CacheHandler(); ch != nil {
+			ch.AfterStore(cachePath, oldSize)
 		}
 	}
 }
