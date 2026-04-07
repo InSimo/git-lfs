@@ -38,3 +38,59 @@ func TestManifestIgnoresNonInts(t *testing.T) {
 	m := NewManifest(nil, cli, "", "")
 	assert.Equal(t, 8, m.MaxRetries())
 }
+
+func TestMatchAdvertisedTransfersCustomMatch(t *testing.T) {
+	dl := map[string]NewAdapterFunc{"desync": nil, "other": nil}
+	ul := map[string]NewAdapterFunc{"desync": nil}
+
+	name, idx := matchAdvertisedTransfers([]string{"desync", "basic"}, dl, ul)
+	assert.Equal(t, "desync", name)
+	assert.Equal(t, 0, idx)
+}
+
+func TestMatchAdvertisedTransfersPreferenceOrder(t *testing.T) {
+	// Both "alpha" and "beta" are registered, but "beta" is preferred by server.
+	dl := map[string]NewAdapterFunc{"alpha": nil, "beta": nil}
+	ul := map[string]NewAdapterFunc{"alpha": nil, "beta": nil}
+
+	name, idx := matchAdvertisedTransfers([]string{"basic", "beta", "alpha", "ssh"}, dl, ul)
+	assert.Equal(t, "beta", name)
+	assert.Equal(t, 1, idx)
+}
+
+func TestMatchAdvertisedTransfersBuiltinsExcluded(t *testing.T) {
+	// Even if adapters exist for built-in names, they are excluded.
+	dl := map[string]NewAdapterFunc{"basic": nil, "ssh": nil, "tus": nil}
+	ul := map[string]NewAdapterFunc{"basic": nil}
+
+	name, _ := matchAdvertisedTransfers([]string{"basic", "ssh", "tus"}, dl, ul)
+	assert.Equal(t, "", name)
+}
+
+func TestMatchAdvertisedTransfersNoMatch(t *testing.T) {
+	dl := map[string]NewAdapterFunc{"desync": nil}
+	ul := map[string]NewAdapterFunc{}
+
+	name, _ := matchAdvertisedTransfers([]string{"basic", "ssh"}, dl, ul)
+	assert.Equal(t, "", name)
+}
+
+func TestMatchAdvertisedTransfersEmptyList(t *testing.T) {
+	dl := map[string]NewAdapterFunc{"desync": nil}
+	ul := map[string]NewAdapterFunc{"desync": nil}
+
+	name, _ := matchAdvertisedTransfers(nil, dl, ul)
+	assert.Equal(t, "", name)
+
+	name, _ = matchAdvertisedTransfers([]string{}, dl, ul)
+	assert.Equal(t, "", name)
+}
+
+func TestMatchAdvertisedTransfersDownloadOnly(t *testing.T) {
+	// Adapter registered for download only — should still match.
+	dl := map[string]NewAdapterFunc{"desync": nil}
+	ul := map[string]NewAdapterFunc{}
+
+	name, _ := matchAdvertisedTransfers([]string{"desync"}, dl, ul)
+	assert.Equal(t, "desync", name)
+}
