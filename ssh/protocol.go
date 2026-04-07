@@ -12,11 +12,12 @@ import (
 )
 
 type PktlineConnection struct {
-	r   io.ReadCloser
-	w   io.WriteCloser
-	mu  sync.Mutex
-	cmd *subprocess.Cmd
-	pl  Pktline
+	r                    io.ReadCloser
+	w                    io.WriteCloser
+	mu                   sync.Mutex
+	cmd                  *subprocess.Cmd
+	pl                   Pktline
+	advertisedTransfers  []string // transfer names from transfers= capability, in server preference order
 }
 
 func (conn *PktlineConnection) Lock() {
@@ -47,6 +48,13 @@ func (conn *PktlineConnection) End() error {
 	return err
 }
 
+// AdvertisedTransfers returns the transfer names advertised by the server
+// during capability negotiation, in server preference order.
+// Returns nil if the server did not advertise any transfers.
+func (conn *PktlineConnection) AdvertisedTransfers() []string {
+	return conn.advertisedTransfers
+}
+
 func (conn *PktlineConnection) negotiateVersion() error {
 	pkts, err := conn.pl.ReadPacketList()
 	if err != nil {
@@ -56,6 +64,8 @@ func (conn *PktlineConnection) negotiateVersion() error {
 	for _, line := range pkts {
 		if line == "version=1" {
 			ok = true
+		} else if strings.HasPrefix(line, "transfers=") {
+			conn.advertisedTransfers = strings.Split(line[len("transfers="):], ",")
 		}
 	}
 	if !ok {
@@ -77,6 +87,33 @@ func (conn *PktlineConnection) negotiateVersion() error {
 		return errors.NewProtocolError(tr.Tr.Get("Unable to negotiate version with remote side (unexpected status %d; %s)", status, text), nil)
 	}
 	return nil
+}
+
+// Authenticate sends an authenticate command for the given transfer name
+// and reads the JSON response body. The response is returned as raw bytes
+// for the caller to parse. This is used to obtain transfer-specific config
+// (for custom agents) or auth info (for basic transfers) from within an
+// existing git-lfs-transfer connection.
+// Authenticate sends an authenticate command for the given transfer name
+// and reads the JSON response body. The response is returned as raw JSON
+// for the caller to parse. This is used to obtain transfer-specific config
+// (for custom agents) or auth info (for basic transfers) from within an
+// existing git-lfs-transfer connection.
+func (conn *PktlineConnection) Authenticate(transfer string) ([]byte, error) {
+	conn.Lock()
+	defer conn.Unlock()
+	err := conn.SendMessage("authenticate", []string{"transfer=" + transfer})
+	if err != nil {
+		return nil, errors.NewProtocolError(tr.Tr.Get("Unable to send authenticate command"), err)
+	}
+	status, _, lines, err := conn.ReadStatusWithLines()
+	if err != nil {
+		return nil, errors.NewProtocolError(tr.Tr.Get("Unable to read authenticate response"), err)
+	}
+	if status != 200 {
+		return nil, errors.NewProtocolError(tr.Tr.Get("authenticate command failed with status %d", status), nil)
+	}
+	return []byte(strings.Join(lines, "\n")), nil
 }
 
 func (conn *PktlineConnection) SendMessage(command string, args []string) error {

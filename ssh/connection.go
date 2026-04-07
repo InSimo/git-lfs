@@ -93,6 +93,31 @@ func (st *SSHTransfer) IsMultiplexingEnabled() bool {
 	return st.multiplexing
 }
 
+// AdvertisedTransfers returns the transfer names advertised by the server
+// during capability negotiation on the first connection, in server preference
+// order. Returns nil if the server did not advertise any transfers.
+func (st *SSHTransfer) AdvertisedTransfers() []string {
+	st.lock.RLock()
+	defer st.lock.RUnlock()
+	if len(st.conn) > 0 && st.conn[0] != nil {
+		return st.conn[0].AdvertisedTransfers()
+	}
+	return nil
+}
+
+// Authenticate sends an authenticate command on the first SSH connection
+// for the given transfer name. Returns the raw JSON response body.
+// This is used to obtain config for a custom transfer agent or auth info
+// for basic transfers, from within the existing git-lfs-transfer connection.
+func (st *SSHTransfer) Authenticate(transfer string) ([]byte, error) {
+	st.lock.RLock()
+	defer st.lock.RUnlock()
+	if len(st.conn) == 0 || st.conn[0] == nil {
+		return nil, errors.New(tr.Tr.Get("no SSH connection available for authenticate"))
+	}
+	return st.conn[0].Authenticate(transfer)
+}
+
 // Connection returns the nth connection (starting from 0) in this transfer
 // instance if it is initialized and otherwise initializes a new connection and
 // saves it in the nth position.  In all cases, nil is returned with an error
