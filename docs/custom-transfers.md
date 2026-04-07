@@ -127,7 +127,7 @@ the configuration.
 The message will look like this:
 
 ```json
-{ "event": "init", "operation": "download", "remote": "origin", "concurrent": true, "concurrenttransfers": 3, "supportspipelined": true }
+{ "event": "init", "operation": "download", "remote": "origin", "concurrent": true, "concurrenttransfers": 3, "supportspipelined": true, "config": { "stores": ["s3+https://..."], "index-store": "s3+https://..." } }
 ```
 
 * `event`: Always `init` to identify this message
@@ -144,6 +144,13 @@ The message will look like this:
   and `concurrent` is also `true`. `false` when `concurrent` is `false`. The
   agent can use this to decide whether to request pipelined mode in its
   response. Absent in older git-lfs versions.
+* `config`: server-provided configuration for this transfer agent, forwarded
+  from the `git-lfs-authenticate` response or the `git-lfs-transfer`
+  `authenticate` command. The content is opaque to git-lfs; the agent defines
+  its own schema. Absent when the server does not provide configuration or when
+  the agent was not auto-negotiated. The agent can use this to initialize remote
+  stores and options without requiring local git config. Client-specific settings
+  (like local cache paths) should remain in local config.
 
 The transfer process should use the information it needs from the initiation
 structure, and also perform any one-off setup tasks it needs to do. It should
