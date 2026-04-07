@@ -43,7 +43,7 @@ func TestMatchAdvertisedTransfersCustomMatch(t *testing.T) {
 	dl := map[string]NewAdapterFunc{"desync": nil, "other": nil}
 	ul := map[string]NewAdapterFunc{"desync": nil}
 
-	name, idx := matchAdvertisedTransfers([]string{"desync", "basic"}, dl, ul)
+	name, idx := matchAdvertisedTransfers([]string{"desync", "basic"}, "download", dl, ul)
 	assert.Equal(t, "desync", name)
 	assert.Equal(t, 0, idx)
 }
@@ -53,7 +53,7 @@ func TestMatchAdvertisedTransfersPreferenceOrder(t *testing.T) {
 	dl := map[string]NewAdapterFunc{"alpha": nil, "beta": nil}
 	ul := map[string]NewAdapterFunc{"alpha": nil, "beta": nil}
 
-	name, idx := matchAdvertisedTransfers([]string{"basic", "beta", "alpha", "ssh"}, dl, ul)
+	name, idx := matchAdvertisedTransfers([]string{"basic", "beta", "alpha", "ssh"}, "download", dl, ul)
 	assert.Equal(t, "beta", name)
 	assert.Equal(t, 1, idx)
 }
@@ -63,7 +63,7 @@ func TestMatchAdvertisedTransfersBuiltinsExcluded(t *testing.T) {
 	dl := map[string]NewAdapterFunc{"basic": nil, "ssh": nil, "tus": nil}
 	ul := map[string]NewAdapterFunc{"basic": nil}
 
-	name, _ := matchAdvertisedTransfers([]string{"basic", "ssh", "tus"}, dl, ul)
+	name, _ := matchAdvertisedTransfers([]string{"basic", "ssh", "tus"}, "download", dl, ul)
 	assert.Equal(t, "", name)
 }
 
@@ -71,7 +71,7 @@ func TestMatchAdvertisedTransfersNoMatch(t *testing.T) {
 	dl := map[string]NewAdapterFunc{"desync": nil}
 	ul := map[string]NewAdapterFunc{}
 
-	name, _ := matchAdvertisedTransfers([]string{"basic", "ssh"}, dl, ul)
+	name, _ := matchAdvertisedTransfers([]string{"basic", "ssh"}, "download", dl, ul)
 	assert.Equal(t, "", name)
 }
 
@@ -79,18 +79,22 @@ func TestMatchAdvertisedTransfersEmptyList(t *testing.T) {
 	dl := map[string]NewAdapterFunc{"desync": nil}
 	ul := map[string]NewAdapterFunc{"desync": nil}
 
-	name, _ := matchAdvertisedTransfers(nil, dl, ul)
+	name, _ := matchAdvertisedTransfers(nil, "download", dl, ul)
 	assert.Equal(t, "", name)
 
-	name, _ = matchAdvertisedTransfers([]string{}, dl, ul)
+	name, _ = matchAdvertisedTransfers([]string{}, "download", dl, ul)
 	assert.Equal(t, "", name)
 }
 
 func TestMatchAdvertisedTransfersDownloadOnly(t *testing.T) {
-	// Adapter registered for download only — should still match.
+	// Adapter registered for download only — matches for download operation.
 	dl := map[string]NewAdapterFunc{"desync": nil}
 	ul := map[string]NewAdapterFunc{}
 
-	name, _ := matchAdvertisedTransfers([]string{"desync"}, dl, ul)
+	name, _ := matchAdvertisedTransfers([]string{"desync"}, "download", dl, ul)
 	assert.Equal(t, "desync", name)
+
+	// Same adapter should NOT match for upload operation.
+	name, _ = matchAdvertisedTransfers([]string{"desync"}, "upload", dl, ul)
+	assert.Equal(t, "", name)
 }

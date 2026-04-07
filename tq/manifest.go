@@ -313,7 +313,7 @@ func (m *concreteManifest) autoDiscoverTransfer(apiClient *lfsapi.Client, operat
 		}
 
 		advertised := sshTransfer.AdvertisedTransfers()
-		if name, _ := matchAdvertisedTransfers(advertised, m.downloadAdapterFuncs, m.uploadAdapterFuncs); name != "" {
+		if name, _ := matchAdvertisedTransfers(advertised, operation, m.downloadAdapterFuncs, m.uploadAdapterFuncs); name != "" {
 			data, err := sshTransfer.Authenticate(name)
 			if err != nil {
 				tracerx.Printf("auto-discover: authenticate for %q failed: %v", name, err)
@@ -365,9 +365,10 @@ func (m *concreteManifest) autoDiscoverTransfer(apiClient *lfsapi.Client, operat
 }
 
 // matchAdvertisedTransfers returns the first transfer name from the advertised
-// list that matches a registered custom adapter. Returns the name and its
-// index, or ("", -1) if no match is found. Built-in adapters are excluded.
-func matchAdvertisedTransfers(advertised []string, downloadAdapters, uploadAdapters map[string]NewAdapterFunc) (string, int) {
+// list that matches a registered custom adapter for the given operation.
+// Returns the name and its index, or ("", -1) if no match is found.
+// Built-in adapters are excluded.
+func matchAdvertisedTransfers(advertised []string, operation string, downloadAdapters, uploadAdapters map[string]NewAdapterFunc) (string, int) {
 	builtins := map[string]bool{
 		BasicAdapterName:   true,
 		"ssh":              true,
@@ -378,10 +379,21 @@ func matchAdvertisedTransfers(advertised []string, downloadAdapters, uploadAdapt
 		if builtins[name] {
 			continue
 		}
-		_, hasDl := downloadAdapters[name]
-		_, hasUl := uploadAdapters[name]
-		if hasDl || hasUl {
-			return name, i
+		switch operation {
+		case "download":
+			if _, ok := downloadAdapters[name]; ok {
+				return name, i
+			}
+		case "upload":
+			if _, ok := uploadAdapters[name]; ok {
+				return name, i
+			}
+		default:
+			_, hasDl := downloadAdapters[name]
+			_, hasUl := uploadAdapters[name]
+			if hasDl || hasUl {
+				return name, i
+			}
 		}
 	}
 	return "", -1

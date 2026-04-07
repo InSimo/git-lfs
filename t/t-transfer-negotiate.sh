@@ -107,3 +107,125 @@ AUTHJSON
   grep "pipelined" pull.log
 )
 end_test
+
+begin_test "transfer negotiation: shared cache with folderstore"
+(
+  set -e
+
+  setup_negotiate
+
+  reponame="negotiate-cache"
+  setup_remote_repo "$reponame"
+
+  bare_repo="$(canonical_path "$REMOTEDIR/$reponame.git")"
+  objects_dir="$bare_repo/lfs/objects"
+  cat > "$bare_repo/.lfs-authenticate.json" <<AUTHJSON
+{
+  "transfers": [
+    {"name": "folderstore", "config": {"path": "$objects_dir"}},
+    {"name": "ssh"}
+  ]
+}
+AUTHJSON
+
+  # Push initial LFS files via SSH
+  sshurl=$(ssh_remote "$reponame")
+  cd "$TRASHDIR"
+  git init cache-push
+  cd cache-push
+  git remote add origin "$sshurl"
+  git config --global lfs.ssh.autoMultiplex true
+
+  git lfs track "*.dat"
+  printf "original content" > orig.dat
+  git add .gitattributes orig.dat
+  git commit -m "add orig"
+
+  git push origin main 2>&1
+
+  oid_orig=$(calc_oid "original content")
+
+  # ----------------------------------------------------------------
+  # Clone via SSH, then reconfigure to use shared cache + folderstore
+  # ----------------------------------------------------------------
+  cd "$TRASHDIR"
+  cachedir="$TRASHDIR/shared-lfs-cache"
+  mkdir -p "$cachedir"
+
+  # Clone via SSH — initial LFS objects go to per-repo via scutiger
+  git clone "$sshurl" cache-client 2>&1
+  cd cache-client
+  git config --global lfs.ssh.autoMultiplex true
+  git config lfs.customtransfer.folderstore.path lfs-folderstore
+  git config lfs.customtransfer.folderstore.direction download
+  git config lfs.cachedir "$cachedir"
+
+  # Verify initial clone put objects in per-repo (no cache configured yet)
+  repo_obj=".git/lfs/objects/${oid_orig:0:2}/${oid_orig:2:2}/$oid_orig"
+  [ -f "$repo_obj" ]
+
+  # Now remove per-repo objects to force re-fetch from cache/folderstore
+  rm -rf .git/lfs/objects
+
+  # Pull — downloads should go to the cache, not per-repo storage
+  GIT_TRACE=1 GIT_TRANSFER_TRACE=1 git lfs pull 2>&1 | tee pull-cache.log
+  [ ${PIPESTATUS[0]} = "0" ]
+
+  # Verify file content
+  [ "original content" = "$(cat orig.dat)" ]
+
+  # Verify the re-fetched object is in the cache
+  cache_obj="$cachedir/objects/${oid_orig:0:2}/${oid_orig:2:2}/$oid_orig"
+  [ -f "$cache_obj" ]
+
+  # Verify the object is NOT in per-repo storage (should only be in cache)
+  repo_obj=".git/lfs/objects/${oid_orig:0:2}/${oid_orig:2:2}/$oid_orig"
+  [ ! -f "$repo_obj" ]
+
+  # ----------------------------------------------------------------
+  # New LFS object via git add should go to per-repo storage (NOT cache)
+  # ----------------------------------------------------------------
+  printf "locally added content" > local.dat
+  git add local.dat
+  git commit -m "add local"
+
+  oid_local=$(calc_oid "locally added content")
+  local_obj=".git/lfs/objects/${oid_local:0:2}/${oid_local:2:2}/$oid_local"
+  [ -f "$local_obj" ]
+
+  cache_local="$cachedir/objects/${oid_local:0:2}/${oid_local:2:2}/$oid_local"
+  [ ! -f "$cache_local" ]
+
+  # ----------------------------------------------------------------
+  # Push WITHOUT cachetransferonpush — object stays in per-repo
+  # ----------------------------------------------------------------
+  GIT_TRACE=1 git push origin main 2>&1 | tee push-cache.log
+  [ ${PIPESTATUS[0]} = "0" ]
+
+  # After push, local object should still be in per-repo (not moved to cache)
+  [ -f "$local_obj" ]
+  [ ! -f "$cache_local" ]
+
+  # ----------------------------------------------------------------
+  # Enable cachetransferonpush, add+push another file — should move to cache
+  # ----------------------------------------------------------------
+  git config lfs.cachetransferonpush true
+
+  printf "will move to cache" > moveme.dat
+  git add moveme.dat
+  git commit -m "add moveme"
+
+  oid_move=$(calc_oid "will move to cache")
+  move_local=".git/lfs/objects/${oid_move:0:2}/${oid_move:2:2}/$oid_move"
+  [ -f "$move_local" ]
+
+  GIT_TRACE=1 git push origin main 2>&1 | tee push-cache2.log
+  [ ${PIPESTATUS[0]} = "0" ]
+
+  # After push with cachetransferonpush, object should be in cache
+  # and removed from per-repo storage
+  move_cache="$cachedir/objects/${oid_move:0:2}/${oid_move:2:2}/$oid_move"
+  [ -f "$move_cache" ]
+  [ ! -f "$move_local" ]
+)
+end_test
