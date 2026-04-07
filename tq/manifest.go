@@ -351,19 +351,17 @@ func (m *concreteManifest) autoDiscoverTransfer(apiClient *lfsapi.Client, operat
 	}
 
 	// Path B: git-lfs-authenticate
-	advertised := apiClient.SSHAdvertisedTransfers(operation, remote)
-	if len(advertised) == 0 {
-		return
-	}
-	names := make([]string, len(advertised))
-	for i, t := range advertised {
-		names[i] = t.Name
-	}
-	if name, idx := matchAdvertisedTransfers(names, m.downloadAdapterFuncs, m.uploadAdapterFuncs); name != "" {
-		m.standaloneTransferAgent = name
-		m.standaloneTransferConfig = advertised[idx].Config
-		tracerx.Printf("auto-negotiated standalone transfer agent %q via git-lfs-authenticate", name)
-	}
+	// When git-lfs-transfer is not available, the transfers field from
+	// git-lfs-authenticate could be used for auto-discovery. However,
+	// this is deferred: eagerly calling git-lfs-authenticate here would
+	// add an extra SSH round trip that isn't cached with the same key as
+	// the later HTTP auth call. Instead, the admin should set
+	// lfs.standalonetransferagent explicitly, or use a server that
+	// supports git-lfs-transfer (Path A).
+	//
+	// TODO: implement lazy auto-discovery by checking the transfers field
+	// opportunistically when the SSH auth response is first obtained for
+	// HTTP requests.
 }
 
 // matchAdvertisedTransfers returns the first transfer name from the advertised
