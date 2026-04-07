@@ -229,3 +229,64 @@ AUTHJSON
   [ ! -f "$move_local" ]
 )
 end_test
+
+begin_test "transfer negotiation: HTTP clone with auto-negotiated folderstore"
+(
+  set -e
+
+  setup_negotiate
+
+  reponame="negotiate-http"
+  setup_remote_repo "$reponame"
+
+  bare_repo="$(canonical_path "$REMOTEDIR/$reponame.git")"
+  objects_dir="$bare_repo/lfs/objects"
+
+  # Push LFS files via SSH so they're stored on disk
+  sshurl=$(ssh_remote "$reponame")
+  cd "$TRASHDIR"
+  git init http-push
+  cd http-push
+  git remote add origin "$sshurl"
+  git config --global lfs.ssh.autoMultiplex true
+
+  git lfs track "*.dat"
+  printf "http test content" > httpfile.dat
+  git add .gitattributes httpfile.dat
+  git commit -m "add file"
+
+  git push origin main 2>&1
+
+  oid_http=$(calc_oid "http test content")
+
+  # Place .lfs-authenticate.json in the bare repo for the HTTP server to read
+  cat > "$bare_repo/.lfs-authenticate.json" <<AUTHJSON
+{
+  "transfers": [
+    {"name": "folderstore", "config": {"path": "$objects_dir"}},
+    {"name": "basic"}
+  ]
+}
+AUTHJSON
+
+  # Clone via HTTP with folderstore + cachedir configured.
+  # Use -c to set config before the smudge filter runs during checkout.
+  cd "$TRASHDIR"
+  cachedir="$TRASHDIR/http-lfs-cache"
+  mkdir -p "$cachedir"
+
+  git clone \
+    -c lfs.customtransfer.folderstore.path=lfs-folderstore \
+    -c lfs.customtransfer.folderstore.direction=download \
+    -c lfs.cachedir="$cachedir" \
+    "$GITSERVER/$reponame" http-client 2>&1 | tee http-clone.log
+  cd http-client
+
+  # Verify the file was checked out correctly
+  [ "http test content" = "$(cat httpfile.dat)" ]
+
+  # Verify the object is in the cache (fetched via folderstore, not HTTP basic)
+  cache_obj="$cachedir/objects/${oid_http:0:2}/${oid_http:2:2}/$oid_http"
+  [ -f "$cache_obj" ]
+)
+end_test

@@ -529,7 +529,9 @@ func lfsBatchHandler(w http.ResponseWriter, r *http.Request, id, repo string) {
 		exists := largeObjects.Has(repo, obj.Oid)
 		addAction := true
 		if action == "download" {
-			if !exists {
+			if !exists && transferConfig == nil {
+				// Only report 404 when using basic/tus transfers (server-managed storage).
+				// Custom transfers with server-provided config handle their own storage.
 				o.Err = &lfsError{Code: 404, Message: fmt.Sprintf("Object %v does not exist", obj.Oid)}
 				addAction = false
 			}
