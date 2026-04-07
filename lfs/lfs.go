@@ -61,12 +61,14 @@ func Environ(cfg *config.Configuration, manifest tq.Manifest, envOverrides map[s
 		fmt.Sprintf("PruneVerifyUnreachableAlways=%v", fetchPruneConfig.PruneVerifyUnreachableAlways),
 		fmt.Sprintf("PruneRemoteName=%s", fetchPruneConfig.PruneRemoteName),
 		fmt.Sprintf("LfsStorageDir=%s", cfg.LFSStorageDir()),
-		fmt.Sprintf("LfsCacheDir=%s", cfg.LFSCacheDir()),
 		fmt.Sprintf("AccessDownload=%s", download.Mode()),
 		fmt.Sprintf("AccessUpload=%s", upload.Mode()),
 		fmt.Sprintf("DownloadTransfers=%s", strings.Join(dltransfers, ",")),
 		fmt.Sprintf("UploadTransfers=%s", strings.Join(ultransfers, ",")),
 	)
+	if cacheDir := cfg.LFSCacheDir(); cacheDir != "" {
+		env = append(env, fmt.Sprintf("LfsCacheDir=%s", cacheDir))
+	}
 	if ch := cfg.Filesystem().CacheHandler(); ch != nil {
 		env = append(env,
 			fmt.Sprintf("LfsCacheMaxSize=%d", cfg.Filesystem().CacheMaxSize),
