@@ -53,12 +53,21 @@ func (c *sshCache) Resolve(e Endpoint, method string) (sshAuthResponse, error) {
 	return res, err
 }
 
+// SSHAdvertisedTransfer represents a transfer type advertised by the server
+// in the git-lfs-authenticate response or the git-lfs-transfer authenticate
+// command. The list is ordered by server preference.
+type SSHAdvertisedTransfer struct {
+	Name   string                 `json:"name"`
+	Config map[string]interface{} `json:"config,omitempty"`
+}
+
 type sshAuthResponse struct {
-	Message   string            `json:"-"`
-	Href      string            `json:"href"`
-	Header    map[string]string `json:"header"`
-	ExpiresAt time.Time         `json:"expires_at"`
-	ExpiresIn int               `json:"expires_in"`
+	Message   string                  `json:"-"`
+	Href      string                  `json:"href"`
+	Header    map[string]string       `json:"header"`
+	ExpiresAt time.Time               `json:"expires_at"`
+	ExpiresIn int                     `json:"expires_in"`
+	Transfers []SSHAdvertisedTransfer `json:"transfers,omitempty"`
 
 	createdAt time.Time
 }

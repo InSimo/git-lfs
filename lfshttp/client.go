@@ -204,6 +204,39 @@ func (c *Client) Close() error {
 	return c.httpLogger.Close()
 }
 
+// SSHAdvertisedTransfers resolves SSH authentication for the given endpoint
+// and returns any transfer types advertised by the server. Returns nil if
+// the endpoint has no SSH metadata, the server does not advertise transfers,
+// or there is any error. The result is cached by sshCache.
+func (c *Client) SSHAdvertisedTransfers(e Endpoint, method string) []SSHAdvertisedTransfer {
+	if len(e.SSHMetadata.UserAndHost) == 0 {
+		return nil
+	}
+	res, err := c.SSH.Resolve(e, method)
+	if err != nil {
+		return nil
+	}
+	return res.Transfers
+}
+
+// InjectSSHAuthResponse injects an sshAuthResponse into the cache for the
+// given endpoint and method. This is used when transfer negotiation data
+// is obtained through git-lfs-transfer's authenticate command and needs
+// to be made available to subsequent HTTP requests.
+func (c *Client) InjectSSHAuthResponse(e Endpoint, method string, href string, header map[string]string, transfers []SSHAdvertisedTransfer, expiresIn int) {
+	if cache, ok := c.SSH.(*sshCache); ok {
+		key := strings.Join([]string{e.SSHMetadata.UserAndHost, e.SSHMetadata.Port, e.SSHMetadata.Path, method}, "//")
+		res := &sshAuthResponse{
+			Href:      href,
+			Header:    header,
+			Transfers: transfers,
+			ExpiresIn: expiresIn,
+			createdAt: time.Now(),
+		}
+		cache.endpoints[key] = res
+	}
+}
+
 func (c *Client) sshResolveWithRetries(e Endpoint, method string) (*sshAuthResponse, error) {
 	var sshRes sshAuthResponse
 	var err error

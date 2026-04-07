@@ -49,6 +49,17 @@ func (c *Client) Context() lfshttp.Context {
 	return c.context
 }
 
+// SSHAdvertisedTransfers returns transfer types advertised by the server
+// for the given operation and remote via git-lfs-authenticate. Returns nil
+// if the endpoint is not SSH-based or the server does not advertise transfers.
+func (c *Client) SSHAdvertisedTransfers(operation, remote string) []lfshttp.SSHAdvertisedTransfer {
+	if len(operation) == 0 {
+		return nil
+	}
+	endpoint := c.Endpoints.Endpoint(operation, remote)
+	return c.client.SSHAdvertisedTransfers(endpoint, operation)
+}
+
 // SSHTransfer returns either an suitable transfer object or nil if the
 // server is not using an SSH remote or the git-lfs-transfer style of SSH
 // remote.
