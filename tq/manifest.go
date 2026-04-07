@@ -1,12 +1,14 @@
 package tq
 
 import (
+	"encoding/json"
 	"strings"
 	"sync"
 
 	"github.com/git-lfs/git-lfs/v3/config"
 	"github.com/git-lfs/git-lfs/v3/fs"
 	"github.com/git-lfs/git-lfs/v3/lfsapi"
+	"github.com/git-lfs/git-lfs/v3/lfshttp"
 	"github.com/git-lfs/git-lfs/v3/ssh"
 	"github.com/rubyist/tracerx"
 )
@@ -135,6 +137,7 @@ type concreteManifest struct {
 	concurrentTransfers     int
 	basicTransfersOnly      bool
 	standaloneTransferAgent string
+	standaloneTransferConfig map[string]interface{} // server-provided config for auto-negotiated agent
 	tusTransfersAllowed     bool
 	downloadAdapterFuncs    map[string]NewAdapterFunc
 	uploadAdapterFuncs      map[string]NewAdapterFunc
@@ -228,6 +231,12 @@ func newConcreteManifest(f *fs.Filesystem, apiClient *lfsapi.Client, operation, 
 		configureCustomAdapters(git, m)
 	}
 
+	// Auto-discover custom transfer agents advertised by the server.
+	// Skip if a standalone agent is already explicitly configured.
+	if m.standaloneTransferAgent == "" {
+		m.autoDiscoverTransfer(apiClient, operation, remote, sshTransfer)
+	}
+
 	if m.maxRetries < 1 {
 		m.maxRetries = defaultMaxRetries
 	}
@@ -281,6 +290,109 @@ func findStandaloneTransfer(client *lfsapi.Client, operation, remote string) str
 	}
 
 	return v
+}
+
+// autoDiscoverTransfer checks whether the server advertises custom transfers
+// that the client has adapters for, and if so, selects the first match as the
+// standalone transfer agent with the server-provided config.
+//
+// Path A: git-lfs-transfer is connected (sshTransfer != nil). Check advertised
+// transfers from the SSH capability exchange. If a custom agent matches and
+// sshtransfer mode is "negotiate", call the authenticate command to get config,
+// then shut down the SSH connection and use the custom agent instead.
+//
+// Path B: no git-lfs-transfer (sshTransfer == nil). Call git-lfs-authenticate
+// which may include a transfers field in its JSON response.
+func (m *concreteManifest) autoDiscoverTransfer(apiClient *lfsapi.Client, operation, remote string, sshTransfer *ssh.SSHTransfer) {
+	// Path A: git-lfs-transfer
+	if sshTransfer != nil {
+		// Only auto-discover in negotiate mode. In "always" mode, the user
+		// explicitly chose the SSH protocol.
+		if apiClient.SSHTransferMode(operation, remote) == "always" {
+			return
+		}
+
+		advertised := sshTransfer.AdvertisedTransfers()
+		if name, _ := matchAdvertisedTransfers(advertised, m.downloadAdapterFuncs, m.uploadAdapterFuncs); name != "" {
+			data, err := sshTransfer.Authenticate(name)
+			if err != nil {
+				tracerx.Printf("auto-discover: authenticate for %q failed: %v", name, err)
+				return
+			}
+
+			// Parse the authenticate response to extract config
+			var authResp struct {
+				Href      string                 `json:"href"`
+				Header    map[string]string       `json:"header"`
+				Config    map[string]interface{} `json:"config"`
+				ExpiresIn int                    `json:"expires_in"`
+			}
+			if err := json.Unmarshal(data, &authResp); err != nil {
+				tracerx.Printf("auto-discover: failed to parse authenticate response: %v", err)
+				return
+			}
+
+			// Inject the auth response into the SSH cache so HTTP
+			// requests (if needed) get the auth headers.
+			endpoint := apiClient.Endpoints.Endpoint(operation, remote)
+			transfers := []lfshttp.SSHAdvertisedTransfer{{Name: name, Config: authResp.Config}}
+			apiClient.InjectSSHAuthResponse(endpoint, operation, authResp.Href, authResp.Header, transfers, authResp.ExpiresIn)
+
+			// Shut down the SSH connection — we'll use the custom agent.
+			sshTransfer.Shutdown()
+			m.sshTransfer = nil
+
+			m.standaloneTransferAgent = name
+			m.standaloneTransferConfig = authResp.Config
+			tracerx.Printf("auto-negotiated standalone transfer agent %q via git-lfs-transfer", name)
+			return
+		}
+		return
+	}
+
+	// Path B: git-lfs-authenticate
+	advertised := apiClient.SSHAdvertisedTransfers(operation, remote)
+	if len(advertised) == 0 {
+		return
+	}
+	names := make([]string, len(advertised))
+	for i, t := range advertised {
+		names[i] = t.Name
+	}
+	if name, idx := matchAdvertisedTransfers(names, m.downloadAdapterFuncs, m.uploadAdapterFuncs); name != "" {
+		m.standaloneTransferAgent = name
+		m.standaloneTransferConfig = advertised[idx].Config
+		tracerx.Printf("auto-negotiated standalone transfer agent %q via git-lfs-authenticate", name)
+	}
+}
+
+// matchAdvertisedTransfers returns the first transfer name from the advertised
+// list that matches a registered custom adapter. Returns the name and its
+// index, or ("", -1) if no match is found. Built-in adapters are excluded.
+func matchAdvertisedTransfers(advertised []string, downloadAdapters, uploadAdapters map[string]NewAdapterFunc) (string, int) {
+	builtins := map[string]bool{
+		BasicAdapterName:   true,
+		"ssh":              true,
+		"tus":              true,
+		standaloneFileName: true,
+	}
+	for i, name := range advertised {
+		if builtins[name] {
+			continue
+		}
+		_, hasDl := downloadAdapters[name]
+		_, hasUl := uploadAdapters[name]
+		if hasDl || hasUl {
+			return name, i
+		}
+	}
+	return "", -1
+}
+
+// StandaloneTransferConfig returns the server-provided config for the
+// auto-negotiated standalone transfer agent, or nil if not available.
+func (m *concreteManifest) StandaloneTransferConfig() map[string]interface{} {
+	return m.standaloneTransferConfig
 }
 
 // GetAdapterNames returns a list of the names of adapters available to be created

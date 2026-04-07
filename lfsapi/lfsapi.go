@@ -60,6 +60,23 @@ func (c *Client) SSHAdvertisedTransfers(operation, remote string) []lfshttp.SSHA
 	return c.client.SSHAdvertisedTransfers(endpoint, operation)
 }
 
+// InjectSSHAuthResponse injects an SSH auth response into the cache,
+// typically from a git-lfs-transfer authenticate command response.
+func (c *Client) InjectSSHAuthResponse(e lfshttp.Endpoint, method string, href string, header map[string]string, transfers []lfshttp.SSHAdvertisedTransfer, expiresIn int) {
+	c.client.InjectSSHAuthResponse(e, method, href, header, transfers, expiresIn)
+}
+
+// SSHTransferMode returns the configured sshtransfer mode for the given
+// operation and remote. Returns "negotiate" (the default), "always", or "never".
+func (c *Client) SSHTransferMode(operation, remote string) string {
+	endpoint := c.Endpoints.Endpoint(operation, remote)
+	uc := config.NewURLConfig(c.context.GitEnv())
+	if val, ok := uc.Get("lfs", endpoint.OriginalUrl, "sshtransfer"); ok {
+		return val
+	}
+	return "negotiate"
+}
+
 // SSHTransfer returns either an suitable transfer object or nil if the
 // server is not using an SSH remote or the git-lfs-transfer style of SSH
 // remote.
