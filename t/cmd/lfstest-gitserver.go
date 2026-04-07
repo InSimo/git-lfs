@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -382,9 +383,10 @@ func (r *batchReq) RefName() string {
 }
 
 type batchResp struct {
-	Transfer      string      `json:"transfer,omitempty"`
-	Objects       []lfsObject `json:"objects"`
-	HashAlgorithm string      `json:"hash_algo,omitempty"`
+	Transfer       string                 `json:"transfer,omitempty"`
+	TransferConfig map[string]interface{} `json:"transfer_config,omitempty"`
+	Objects        []lfsObject            `json:"objects"`
+	HashAlgorithm  string                 `json:"hash_algo,omitempty"`
 }
 
 func lfsBatchHandler(w http.ResponseWriter, r *http.Request, id, repo string) {
@@ -471,6 +473,7 @@ func lfsBatchHandler(w http.ResponseWriter, r *http.Request, id, repo string) {
 	} else if testingCustomTransfer {
 		searchForTransfer = "testcustom"
 	}
+	var transferConfig map[string]interface{}
 	if len(searchForTransfer) > 0 {
 		for _, t := range objs.Transfers {
 			if t == searchForTransfer {
@@ -478,6 +481,33 @@ func lfsBatchHandler(w http.ResponseWriter, r *http.Request, id, repo string) {
 				break
 			}
 
+		}
+	}
+	// If no special test transfer matched, check for .lfs-authenticate.json
+	// in the bare repo. This enables auto-negotiation of custom transfers
+	// (like folderstore) through the HTTP Batch API.
+	if len(transferChoice) == 0 && len(objs.Transfers) > 0 {
+		authPath := filepath.Join(repoDir, repo+".git", ".lfs-authenticate.json")
+		if authData, err := os.ReadFile(authPath); err == nil {
+			var authJSON struct {
+				Transfers []struct {
+					Name   string                 `json:"name"`
+					Config map[string]interface{} `json:"config,omitempty"`
+				} `json:"transfers"`
+			}
+			if json.Unmarshal(authData, &authJSON) == nil {
+				clientTransfers := make(map[string]bool)
+				for _, t := range objs.Transfers {
+					clientTransfers[t] = true
+				}
+				for _, st := range authJSON.Transfers {
+					if clientTransfers[st.Name] && st.Name != "basic" && st.Name != "ssh" {
+						transferChoice = st.Name
+						transferConfig = st.Config
+						break
+					}
+				}
+			}
 		}
 	}
 	for _, obj := range objs.Objects {
@@ -581,7 +611,7 @@ func lfsBatchHandler(w http.ResponseWriter, r *http.Request, id, repo string) {
 		res = append(res, o)
 	}
 
-	ores := batchResp{HashAlgorithm: hashAlgo, Transfer: transferChoice, Objects: res}
+	ores := batchResp{HashAlgorithm: hashAlgo, Transfer: transferChoice, TransferConfig: transferConfig, Objects: res}
 
 	by, err := json.Marshal(ores)
 	if err != nil {
