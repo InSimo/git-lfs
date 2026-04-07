@@ -30,8 +30,9 @@ type customAdapter struct {
 	concurrent          bool
 	originalConcurrency int
 	standalone          bool
-	pipelined           bool              // negotiated from agent init response
-	pctx                *pipelinedContext  // shared context in pipelined mode
+	serverConfig        map[string]interface{} // server-provided config for agent init
+	pipelined           bool                   // negotiated from agent init response
+	pctx                *pipelinedContext       // shared context in pipelined mode
 }
 
 // pipelinedContext is shared across all workers when the agent negotiates
@@ -83,18 +84,19 @@ type customAdapterWorkerContext struct {
 }
 
 type customAdapterInitRequest struct {
-	Event               string `json:"event"`
-	Operation           string `json:"operation"`
-	Remote              string `json:"remote"`
-	Concurrent          bool   `json:"concurrent"`
-	ConcurrentTransfers int    `json:"concurrenttransfers"`
-	SupportsPipelined   bool   `json:"supportspipelined"`
+	Event               string                 `json:"event"`
+	Operation           string                 `json:"operation"`
+	Remote              string                 `json:"remote"`
+	Concurrent          bool                   `json:"concurrent"`
+	ConcurrentTransfers int                    `json:"concurrenttransfers"`
+	SupportsPipelined   bool                   `json:"supportspipelined"`
+	Config              map[string]interface{} `json:"config,omitempty"`
 }
 
 func NewCustomAdapterInitRequest(
-	op string, remote string, concurrent bool, concurrentTransfers int,
+	op string, remote string, concurrent bool, concurrentTransfers int, config map[string]interface{},
 ) *customAdapterInitRequest {
-	return &customAdapterInitRequest{"init", op, remote, concurrent, concurrentTransfers, concurrent}
+	return &customAdapterInitRequest{"init", op, remote, concurrent, concurrentTransfers, concurrent, config}
 }
 
 type customAdapterTransferRequest struct {
@@ -165,7 +167,7 @@ func (a *customAdapter) WorkerStarting(workerNum int) (interface{}, error) {
 
 	// send initiate message
 	initReq := NewCustomAdapterInitRequest(
-		a.getOperationName(), a.remote, a.concurrent, a.originalConcurrency,
+		a.getOperationName(), a.remote, a.concurrent, a.originalConcurrency, a.serverConfig,
 	)
 	resp, err := a.exchangeMessage(ctx, initReq)
 	if err != nil {

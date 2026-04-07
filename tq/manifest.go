@@ -466,17 +466,26 @@ func (m *concreteManifest) NewAdapter(name string, dir Direction) Adapter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	var a Adapter
 	switch dir {
 	case Upload:
 		if u, ok := m.uploadAdapterFuncs[name]; ok {
-			return u(name, dir)
+			a = u(name, dir)
 		}
 	case Download:
 		if d, ok := m.downloadAdapterFuncs[name]; ok {
-			return d(name, dir)
+			a = d(name, dir)
 		}
 	}
-	return nil
+
+	// Inject server-provided config into custom adapters.
+	if a != nil && m.standaloneTransferConfig != nil {
+		if ca, ok := a.(*customAdapter); ok {
+			ca.serverConfig = m.standaloneTransferConfig
+		}
+	}
+
+	return a
 }
 
 // Create a new download adapter by name, or BasicAdapterName if doesn't exist
