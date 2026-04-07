@@ -640,6 +640,11 @@ func (q *TransferQueue) enqueueAndCollectRetriesFor(batch batch) (batch, error) 
 		}
 	}
 
+	// Forward server-provided transfer config to the manifest so it gets
+	// injected into the custom adapter's init message.
+	if bRes.TransferConfig != nil {
+		q.manifest.Upgrade().standaloneTransferConfig = bRes.TransferConfig
+	}
 	q.useAdapter(bRes.TransferAdapterName)
 	q.meter.Start()
 

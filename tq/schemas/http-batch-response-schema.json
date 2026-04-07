@@ -32,6 +32,10 @@
     "transfer": {
       "type": "string"
     },
+    "transfer_config": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "objects": {
       "type": "array",
       "items": {

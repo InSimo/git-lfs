@@ -29,9 +29,10 @@ type batchRequest struct {
 }
 
 type BatchResponse struct {
-	Objects             []*Transfer `json:"objects"`
-	TransferAdapterName string      `json:"transfer"`
-	HashAlgorithm       string      `json:"hash_algo"`
+	Objects             []*Transfer            `json:"objects"`
+	TransferAdapterName string                 `json:"transfer"`
+	TransferConfig      map[string]interface{} `json:"transfer_config,omitempty"`
+	HashAlgorithm       string                 `json:"hash_algo"`
 	endpoint            lfshttp.Endpoint
 }
 
