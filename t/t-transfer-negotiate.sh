@@ -24,14 +24,8 @@ setup_negotiate() {
     exit 0
   fi
 
-  # Create git-lfs-authenticate script next to git-lfs-transfer.
-  # It simply outputs the contents of <repo>/.lfs-authenticate.json.
-  local bindir="$ROOTDIR/t/scutiger/bin"
-  cat > "$bindir/git-lfs-authenticate" <<'AUTHSCRIPT'
-#!/bin/sh
-cat "$1/.lfs-authenticate.json" 2>/dev/null || echo '{}'
-AUTHSCRIPT
-  chmod +x "$bindir/git-lfs-authenticate"
+  # scutiger's git-lfs-transfer reads .lfs-authenticate.json directly
+  # from the bare repository — no git-lfs-authenticate script needed.
 }
 
 begin_test "transfer negotiation: push via SSH, pull via folderstore"
