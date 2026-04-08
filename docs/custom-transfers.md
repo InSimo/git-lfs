@@ -141,9 +141,11 @@ The message will look like this:
   the transfer process wants to implement its own concurrency and wants to
   respect this setting.
 * `supportspipelined`: `true` when git-lfs supports pipelined mode (see below)
-  and `concurrent` is also `true`. `false` when `concurrent` is `false`. The
-  agent can use this to decide whether to request pipelined mode in its
-  response. Absent in older git-lfs versions.
+  and `concurrent` is also `true`. Only the first process instance receives
+  `true`; if pipelining is not negotiated, subsequent process instances receive
+  `false`. Also `false` when `concurrent` is `false`. The agent can use this to
+  decide whether to request pipelined mode in its response. Absent in older
+  git-lfs versions.
 * `config`: server-provided configuration for this transfer agent, forwarded
   from the `git-lfs-authenticate` response or the `git-lfs-transfer`
   `authenticate` command. The content is opaque to git-lfs; the agent defines

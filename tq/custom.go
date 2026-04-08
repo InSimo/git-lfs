@@ -169,6 +169,12 @@ func (a *customAdapter) WorkerStarting(workerNum int) (interface{}, error) {
 	initReq := NewCustomAdapterInitRequest(
 		a.getOperationName(), a.remote, a.concurrent, a.originalConcurrency, a.serverConfig,
 	)
+	// Only the first worker can negotiate pipelined mode. Subsequent
+	// workers each get their own process and should not advertise the
+	// capability, as pipelining can no longer be enabled at this point.
+	if workerNum > 0 {
+		initReq.SupportsPipelined = false
+	}
 	resp, err := a.exchangeMessage(ctx, initReq)
 	if err != nil {
 		a.abortWorkerProcess(ctx)
