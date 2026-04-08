@@ -121,6 +121,76 @@ storage enabled would return `["desync", "basic"]`.
 The server advertises `transfers=` in its capability list and handles the
 `authenticate` command in its command loop.
 
+## HTTP Batch API extension
+
+The same mechanism applies to HTTP-based LFS servers. The batch response
+gains a `transfer_config` field alongside the existing `transfer` field:
+
+```json
+{
+  "transfer": "folderstore",
+  "transfer_config": {"path": "/mnt/nas/lfs/objects"},
+  "objects": [...]
+}
+```
+
+The server selects a custom transfer when the client's `transfers` list
+includes one that the server supports. The `transfer_config` is forwarded
+to the agent's init message, just like the SSH path.
+
+## Why `config` instead of `args`
+
+An alternative design would have the server inject command-line arguments
+into the existing `lfs.customtransfer.<name>.args` setting. This would
+work with existing agents without modification. However, this approach
+has significant drawbacks:
+
+**Security**: the agent cannot distinguish server-controlled arguments
+from locally-configured ones. A malicious or compromised server could
+inject arguments that redirect local cache paths, overwrite files, or
+alter behavior in ways the user did not intend. With a separate `config`
+field, the agent knows exactly what comes from the server and can apply
+appropriate trust boundaries — for example, accepting remote store URLs
+from the server while keeping local cache paths under user control.
+
+**Expressiveness**: command-line arguments are a flat string, limiting
+the configuration to what a shell parser can handle. JSON `config`
+supports nested structures, arrays, and typed values natively — better
+suited for complex configurations like multiple store URLs, credential
+maps, or chunk size tuples.
+
+**Clarity**: agents designed for server-provided configuration can
+document their `config` schema explicitly, rather than overloading
+positional or flag-based argument parsing with server-injected values.
+
+## Example use case: LFS on a shared NAS
+
+A team uses an internal SSH git server where LFS files are stored on a
+NAS mounted at `/mnt/nas/lfs/`. The server runs scutiger's
+`git-lfs-transfer`, which reads and writes LFS objects directly on the
+NAS. Clients without any custom agent use the standard SSH protocol —
+all LFS traffic is relayed through the SSH server.
+
+When clients install `lfs-folderstore` and the server advertises it as
+a preferred transfer (via `.lfs-authenticate.json` or the
+`git-lfs-transfer` `transfers=` capability), the auto-negotiation kicks
+in. The server provides the NAS path in the config, and lfs-folderstore
+accesses the files directly — bypassing the SSH relay entirely.
+
+This provides:
+
+- **Compatibility**: clients without lfs-folderstore continue to work
+  via the SSH protocol, with no configuration changes.
+- **Efficiency**: clients with lfs-folderstore avoid the SSH relay,
+  reducing load on the git server and potentially improving throughput
+  for large files.
+- **Zero per-repository configuration**: the NAS path is provided by the
+  server automatically for every repository. Clients only need to install
+  the agent binary once and configure its path globally
+  (`lfs.customtransfer.folderstore.path`). If the NAS is mounted at
+  different paths on different clients, the agent combines the
+  server-provided relative path with a locally-configured mount point.
+
 ## Backward compatibility
 
 - Old servers: no `transfers` field / no `transfers=` capability → client
