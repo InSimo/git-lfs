@@ -237,6 +237,34 @@ func newConcreteManifest(f *fs.Filesystem, apiClient *lfsapi.Client, operation, 
 		m.autoDiscoverTransfer(apiClient, operation, remote, sshTransfer)
 	}
 
+	// If auto-discovery selected a custom agent, it shut down the SSH
+	// connection. Update the local variable to reflect this.
+	if m.sshTransfer == nil && sshTransfer != nil {
+		sshTransfer = nil
+	}
+
+	// If git-lfs-transfer advertised transfers but "ssh" is not among
+	// them, the server does not support the SSH data transfer protocol
+	// (it may be a negotiation-only gateway). Shut down the connection
+	// and fall back to HTTP.
+	if sshTransfer != nil {
+		advertised := sshTransfer.AdvertisedTransfers()
+		if len(advertised) > 0 {
+			sshSupported := false
+			for _, t := range advertised {
+				if t == "ssh" {
+					sshSupported = true
+					break
+				}
+			}
+			if !sshSupported {
+				tracerx.Printf("server does not advertise ssh transfer, falling back to HTTP")
+				sshTransfer.Shutdown()
+				sshTransfer = nil
+			}
+		}
+	}
+
 	if m.maxRetries < 1 {
 		m.maxRetries = defaultMaxRetries
 	}
