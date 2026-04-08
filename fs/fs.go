@@ -227,6 +227,31 @@ func (f *Filesystem) CacheTempDir() string {
 	return d
 }
 
+// CacheEvictConfig returns a cacheevict.Config for the standard git-lfs
+// ab/cd/oid directory layout. The BaseDir should be the cache objects
+// directory. MaxSize and MaxFiles are left at zero (caller should set them).
+func CacheEvictConfig(baseDir string) cacheevict.Config {
+	return cacheevict.Config{
+		BaseDir: baseDir,
+		SubdirPath: func(idx int) string {
+			return fmt.Sprintf("%02x/%02x", idx>>8, idx&0xff)
+		},
+		FilePrefix: func(relPath string) int {
+			parts := strings.SplitN(relPath, string(filepath.Separator), 3)
+			if len(parts) < 2 {
+				return 0
+			}
+			var a, b int
+			fmt.Sscanf(parts[0], "%02x", &a)
+			fmt.Sscanf(parts[1], "%02x", &b)
+			return a*256 + b
+		},
+		IsCachedFile: func(name string) bool {
+			return len(name) == 64 && oidRE.MatchString(name)
+		},
+	}
+}
+
 // CacheHandler returns the cache eviction handler for the shared cache,
 // creating it lazily on first call. Returns nil if no cache directory is
 // configured or if neither lfs.cachemaxsize nor lfs.cachemaxfiles is set.
@@ -245,27 +270,10 @@ func (f *Filesystem) CacheHandler() *cacheevict.Handler {
 		return f.cacheHandler
 	}
 
-	h, err := cacheevict.Open(cacheevict.Config{
-		BaseDir:  f.CacheObjectDir(),
-		MaxSize:  f.CacheMaxSize,
-		MaxFiles: f.CacheMaxFiles,
-		SubdirPath: func(idx int) string {
-			return fmt.Sprintf("%02x/%02x", idx>>8, idx&0xff)
-		},
-		FilePrefix: func(relPath string) int {
-			parts := strings.SplitN(relPath, string(filepath.Separator), 3)
-			if len(parts) < 2 {
-				return 0
-			}
-			var a, b int
-			fmt.Sscanf(parts[0], "%02x", &a)
-			fmt.Sscanf(parts[1], "%02x", &b)
-			return a*256 + b
-		},
-		IsCachedFile: func(name string) bool {
-			return len(name) == 64 && oidRE.MatchString(name)
-		},
-	})
+	cfg := CacheEvictConfig(f.CacheObjectDir())
+	cfg.MaxSize = f.CacheMaxSize
+	cfg.MaxFiles = f.CacheMaxFiles
+	h, err := cacheevict.Open(cfg)
 	if err != nil {
 		tracerx.Printf("cache: failed to open eviction handler: %v", err)
 		return nil
