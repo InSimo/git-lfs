@@ -148,6 +148,23 @@ git lfs prune --move-to-cache --force
 
 Use `--dry-run` to preview what would be moved without making changes.
 
+## Cache management
+
+The `git lfs cache` command provides direct cache management:
+
+- `git lfs cache stats` — show cache size, file count, and hit/miss statistics
+- `git lfs cache clear` — remove all cached files
+- `git lfs cache trim` — remove oldest files by size, count, or age limits
+
+These commands work by scanning the directory tree and do not require the
+mmap-based eviction handler. This makes them suitable for caches on network
+filesystems or in multi-machine environments where automatic eviction cannot
+be enabled.
+
+When no flags are passed, `trim` falls back to the configured
+`lfs.cachemaxsize`/`lfs.cachemaxfiles` limits, making it suitable as a
+periodic cron job for full-rescan trimming.
+
 ## Local clones
 
 When `lfs.cachedir` is configured per-repo (not globally), a local clone

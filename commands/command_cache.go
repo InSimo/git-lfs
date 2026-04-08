@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/git-lfs/git-lfs/v3/fs"
@@ -28,30 +29,37 @@ func requireCacheDir() string {
 func cacheStatsCommand(cmd *cobra.Command, args []string) {
 	requireCacheDir()
 
-	// If the mmap handler is available, use it for fast stats.
-	if ch := cfg.Filesystem().CacheHandler(); ch != nil {
-		fmt.Printf("Cache directory: %s\n", cfg.Filesystem().CacheObjectDir())
-		fmt.Printf("Total size:      %s (%d bytes)\n", humanize.FormatBytes(uint64(ch.TotalSize())), ch.TotalSize())
-		fmt.Printf("Total files:     %d\n", ch.TotalFiles())
-		fmt.Printf("Max size:        %s\n", formatLimit(cfg.Filesystem().CacheMaxSize))
-		fmt.Printf("Max files:       %s\n", formatFileLimit(cfg.Filesystem().CacheMaxFiles))
-		fmt.Printf("Hits:            %d\n", ch.Hits())
-		fmt.Printf("Misses:          %d\n", ch.Misses())
-		fmt.Printf("Hit ratio:       %.1f%%\n", ch.HitRatio()*100)
-		return
-	}
-
-	// Fall back to directory scan.
 	objDir := cfg.Filesystem().CacheObjectDir()
 	evCfg := fs.CacheEvictConfig(objDir)
-	totalSize, totalFiles, err := cacheevict.Stats(evCfg)
+
+	// Always scan the directory for actual stats.
+	scanSize, scanFiles, err := cacheevict.Stats(evCfg)
 	if err != nil {
 		ExitWithError(err)
 	}
 
 	fmt.Printf("Cache directory: %s\n", objDir)
-	fmt.Printf("Total size:      %s (%d bytes)\n", humanize.FormatBytes(uint64(totalSize)), totalSize)
-	fmt.Printf("Total files:     %d\n", totalFiles)
+	fmt.Printf("Total size:      %s (%d bytes)\n", humanize.FormatBytes(uint64(scanSize)), scanSize)
+	fmt.Printf("Total files:     %d\n", scanFiles)
+
+	// If the mmap tracking file exists, show tracked stats and compare.
+	if ch := cfg.Filesystem().CacheHandler(); ch != nil {
+		trackedSize := ch.TotalSize()
+		trackedFiles := ch.TotalFiles()
+
+		fmt.Printf("Max size:        %s\n", formatLimit(cfg.Filesystem().CacheMaxSize))
+		fmt.Printf("Max files:       %s\n", formatFileLimit(cfg.Filesystem().CacheMaxFiles))
+		fmt.Printf("Hits:            %d\n", ch.Hits())
+		fmt.Printf("Misses:          %d\n", ch.Misses())
+		fmt.Printf("Hit ratio:       %.1f%%\n", ch.HitRatio()*100)
+
+		if trackedSize != scanSize || trackedFiles != scanFiles {
+			fmt.Fprintf(os.Stderr, "\nWarning: tracked counters differ from actual cache contents:\n")
+			fmt.Fprintf(os.Stderr, "  Tracked size:  %s (%d bytes)\n", humanize.FormatBytes(uint64(trackedSize)), trackedSize)
+			fmt.Fprintf(os.Stderr, "  Tracked files: %d\n", trackedFiles)
+			fmt.Fprintf(os.Stderr, "If no concurrent git-lfs operations are running, run 'git lfs cache trim' to reconcile the counters.\n")
+		}
+	}
 }
 
 func cacheClearCommand(cmd *cobra.Command, args []string) {

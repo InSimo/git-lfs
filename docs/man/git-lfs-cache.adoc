@@ -1,0 +1,82 @@
+= git-lfs-cache(1)
+
+== NAME
+
+git-lfs-cache - Manage the shared LFS object cache
+
+== SYNOPSIS
+
+`git lfs cache stats`
+`git lfs cache clear`
+`git lfs cache trim` [options]
+
+== DESCRIPTION
+
+Manage the shared LFS object cache configured via `lfs.cachedir`. These
+commands work with or without the mmap-based eviction handler, making them
+suitable for caches on any filesystem including network shares.
+
+All subcommands require `lfs.cachedir` to be configured.
+
+== SUBCOMMANDS
+
+`stats`::
+  Display cache size, file count, and (when available) hit/miss statistics.
+  When `lfs.cachemaxsize` or `lfs.cachemaxfiles` is configured, shows
+  statistics from the persistent mmap counters. Otherwise, scans the cache
+  directory to compute totals.
+
+`clear`::
+  Remove all cached files from the cache directory. Empty subdirectories
+  are also removed. If the mmap tracking file exists, its counters are
+  updated.
+
+`trim`::
+  Remove the oldest cached files until the cache is within the specified
+  limits. Files are sorted by modification time (oldest first) and removed
+  in order. Empty subdirectories are also removed.
+
+== OPTIONS (trim)
+
+`--max-size` _size_::
+  Maximum total cache size. Accepts human-readable sizes (e.g., `10G`,
+  `500M`, `1T`).
+
+`--max-files` _n_::
+  Maximum number of files in the cache.
+
+`--max-age` _days_::
+  Remove files older than the specified number of days.
+
+If no flags are specified, `trim` falls back to the configured
+`lfs.cachemaxsize` and `lfs.cachemaxfiles` values. This is useful for
+periodic full-rescan trimming when the actual files may have diverged
+from the mmap-based tracking.
+
+At least one limit must be available (either via flags or configuration).
+
+== EXAMPLES
+
+Show cache statistics:
+
+  $ git lfs cache stats
+
+Remove all cached files:
+
+  $ git lfs cache clear
+
+Trim cache to 10 GB:
+
+  $ git lfs cache trim --max-size 10G
+
+Remove files older than 30 days:
+
+  $ git lfs cache trim --max-age 30
+
+Trim using configured limits (useful as a cron job):
+
+  $ git lfs cache trim
+
+== SEE ALSO
+
+git-lfs-config(5), git-lfs-prune(1)
