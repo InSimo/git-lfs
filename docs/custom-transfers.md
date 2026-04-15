@@ -171,7 +171,9 @@ Or if there was an error:
 ##### Pipelined mode
 
 If the transfer process can handle multiple concurrent transfers on a single
-stdin/stdout connection, it can request **pipelined mode** by including
+stdin/stdout connection, and git-lfs indicated that pipelined mode is
+supported for this instance with `"supportspipelined": true` in the init
+message, the agent can request **pipelined mode** by including
 `"pipelined": true` in the init response:
 
 ```json
@@ -181,7 +183,8 @@ stdin/stdout connection, it can request **pipelined mode** by including
 When pipelined mode is negotiated:
 
 * git-lfs spawns only **one** process instead of `concurrenttransfers` processes
-* Multiple transfer requests may be sent before prior transfers complete
+* Multiple transfer requests may be sent before prior transfers complete, but
+  no more than `concurrenttransfers` transfers are in flight at once
 * The process must handle concurrent transfers and may send progress and
   completion messages for different OIDs in any order
 * All responses must include the `oid` field so git-lfs can dispatch them to
