@@ -24,8 +24,10 @@ This is a long-standing request in the git-lfs project. Related issues include:
   cache — requests avoiding duplication of large objects.
 
 The existing `lfs.storage` option conflates the cache with the repo's storage,
-with no concept of a safe, read-through cache layer. This proposal addresses
-that gap.
+with no concept of a safe-to-discard, read-through cache layer. The
+`git lfs prune` command exists to evict objects that are pushed to the remote
+server, but it is not run automatically, and it is unsafe if multiple
+repositories share the same storage. This proposal addresses that gap.
 
 ## Design
 
@@ -63,8 +65,7 @@ When Git LFS needs to read an object (smudge, upload, etc.), it checks:
 2. Shared cache second
 3. Remote server (download) if not found locally
 
-This priority ensures that locally-created objects (which may have been modified
-and not yet pushed) always take precedence.
+This priority ensures that locally-created objects always take precedence.
 
 ### Cache safety
 
@@ -83,7 +84,8 @@ The shared cache is always safe to prune or evict entirely because:
 
 The only consequence of cache eviction is that checkout or restore operations
 may need to re-download objects from the remote, which is the same behavior as
-`git lfs install --skip-smudge` followed by `git lfs pull`.
+when a checkout is created from an old reference that contains LFS objects
+that have not yet been downloaded.
 
 ### Per-repository prune
 
@@ -107,6 +109,70 @@ for `git clone --reference` where the referenced repo may contain unpushed
 objects. The shared cache is a separate, complementary mechanism that reads
 directly from the cache without copying.
 
+## Automatic eviction
+
+Note: this section describes a possible eviction implementation. The proposal
+can first be discussed on its merits and on the features it provides to users,
+even if the actual internal implementation may follow a different path later.
+
+Credits: this high-level eviction strategy takes inspiration from
+[ccache](https://ccache.dev/)'s cache management approach, but the proposed
+implementation is original: it relies on a single memory-mapped file with
+atomic counters, instead of multiple files with locking operations.
+
+By default, the shared cache grows without limit. When `lfs.cachemaxsize` or
+`lfs.cachemaxfiles` is set, the cache uses approximate LRU (Least Recently Used)
+eviction via the [cacheevict](https://github.com/insimo/cacheevict) module:
+
+- A persistent `.cache-sizes` file in the cache objects directory tracks total
+  size, file count, and per-partition counters using mmap'd atomic operations.
+- After each download completes, eviction is triggered if limits are exceeded.
+  The tracking hooks are centralized in the common transfer adapter base layer,
+  so all download methods (basic HTTP, SSH, custom transfer agents) are covered
+  automatically. Objects moved to the cache by other paths (post-push via
+  `lfs.cachetransferonpush`, or `git lfs prune --move-to-cache`) are also
+  tracked.
+  The partition with the most files is selected and its oldest files (by mtime)
+  are deleted until the partition is within budget.
+- Only one partition is processed per automatic eviction pass. By default 256
+  partitions are used, so only 1/256 of the objects in the cache are listed
+  and processed.
+- Hit/miss statistics are tracked: cache hits (objects read from cache) and
+  misses (objects downloaded) are visible via `git lfs env`.
+- Reading a cached object updates its mtime, keeping frequently-used objects
+  from being evicted.
+
+The eviction handler is cross-process safe: multiple git-lfs processes sharing
+the same cache coordinate via atomic operations on the mmap'd file, with a
+non-blocking eviction lock that detects dead processes.
+
+The cacheevict module is only activated when at least one limit is configured.
+When neither `lfs.cachemaxsize` nor `lfs.cachemaxfiles` is set (the default),
+no mmap file is created and the shared cache operates without any eviction
+or statistics tracking.
+
+Note: the mmap'd coordination file is designed for single-machine use. A cache
+directory on a network filesystem (NFS, CIFS) works fine when accessed from a
+single machine, but the eviction limits must not be set if the same cache
+directory is shared between multiple machines, as cross-machine mmap coherency
+is not guaranteed. In that case, cache eviction should be handled externally, or
+by running `git lfs cache trim` periodically.
+
+## Concurrent access
+
+Multiple processes may read from and write to the shared cache simultaneously.
+Safety is ensured by:
+
+- Downloads use a temporary file in the cache's `tmp/` directory, then atomically
+  rename to the final location. If two processes download the same object, the
+  second rename either succeeds (overwriting with identical content) or silently
+  succeeds if the file already exists.
+- The cache temp directory is on the same filesystem as the cache objects
+  directory, ensuring `os.Rename` is atomic.
+- The eviction handler uses lock-free atomic counters for size and file tracking,
+  and a non-blocking CAS lock for eviction coordination.
+- Reads are naturally safe since LFS objects are immutable.
+
 ## Configuration
 
 ### `lfs.cachedir`
@@ -129,8 +195,21 @@ lfs.cachedir/
 
 Boolean, default `false`. When `true` and `lfs.cachedir` is set, objects that
 are successfully pushed to a remote are moved from per-repo storage into the
-shared cache. This is useful for CI workers that continuously push data and
+shared cache.
+
+This is useful for CI workers that continuously push data and
 would otherwise accumulate unbounded per-repo storage.
+
+The default value is set to `false` to maintain git's inherent distributed
+backup property: even if the remote git server is lost, all LFS files would
+have been uploaded by at least one developer of the team, and that developer's
+copy is only removed from per-repo storage when they explicitly opt in (via
+`git lfs prune`, or by setting this value to `true` to automate the move on
+every push).
+
+### `lfs.cachemaxsize` and `lfs.cachemaxfiles`
+
+See "Automatic eviction" section.
 
 ## Migrating existing repositories
 
@@ -201,53 +280,19 @@ This modifies the new clone's `.git/config` automatically, which may be
 unexpected in some workflows. It is idempotent: it only sets the config if
 not already configured at any level.
 
-## Automatic eviction
+## Experimental implementation
 
-By default, the shared cache grows without limit. When `lfs.cachemaxsize` or
-`lfs.cachemaxfiles` is set, the cache uses automatic LRU (Least Recently Used)
-eviction via the [cacheevict](https://github.com/insimo/cacheevict) module:
+Support for the shared cache feature as described in this proposal is
+implemented in an experimental git-lfs version for testing and is pending
+submission upstream after this proposal is approved.
 
-- A persistent `.cache-sizes` file in the cache objects directory tracks total
-  size, file count, and per-partition counters using mmap'd atomic operations.
-- After each download completes, eviction is triggered if limits are exceeded.
-  The tracking hooks are centralized in the common transfer adapter base layer,
-  so all download methods (basic HTTP, SSH, custom transfer agents) are covered
-  automatically. Objects moved to the cache by other paths (post-push via
-  `lfs.cachetransferonpush`, or `git lfs prune --move-to-cache`) are also
-  tracked.
-  The partition with the most files is selected and its oldest files (by mtime)
-  are deleted until the partition is within budget.
-- Hit/miss statistics are tracked: cache hits (objects read from cache) and
-  misses (objects downloaded) are visible via `git lfs env`.
-- Reading a cached object updates its mtime, keeping frequently-used objects
-  from being evicted.
+It is available at:
+- https://github.com/InSimo/git-lfs/tree/insimo
 
-The eviction handler is cross-process safe: multiple git-lfs processes sharing
-the same cache coordinate via atomic operations on the mmap'd file, with a
-non-blocking eviction lock that detects dead processes.
-
-The cacheevict module is only activated when at least one limit is configured.
-When neither `lfs.cachemaxsize` nor `lfs.cachemaxfiles` is set (the default),
-no mmap file is created and the shared cache operates without any eviction
-or statistics tracking.
-
-Note: the mmap'd coordination file is designed for single-machine use. A cache
-directory on a network filesystem (NFS, CIFS) works fine when accessed from a
-single machine, but the eviction limits must not be set if the same cache
-directory is shared between multiple machines, as cross-machine mmap coherency
-is not guaranteed. In that case, cache eviction should be handled externally.
-
-## Concurrent access
-
-Multiple processes may read from and write to the shared cache simultaneously.
-Safety is ensured by:
-
-- Downloads use a temporary file in the cache's `tmp/` directory, then atomically
-  rename to the final location. If two processes download the same object, the
-  second rename either succeeds (overwriting with identical content) or silently
-  succeeds if the file already exists.
-- The cache temp directory is on the same filesystem as the cache objects
-  directory, ensuring `os.Rename` is atomic.
-- The eviction handler uses lock-free atomic counters for size and file tracking,
-  and a non-blocking CAS lock for eviction coordination.
-- Reads are naturally safe since LFS objects are immutable.
+It includes more changes than necessary for this proposal.
+The quality of the implementation is not adequate for submission as-is.
+The code changes, tests and documentation were created with the assistance
+of AI agents. The design, implementation, and tests were directed and
+reviewed by human developers, but only partially for now. It should be
+considered **experimental only**. It may be modified or rewritten
+based on received feedback on the proposal.
