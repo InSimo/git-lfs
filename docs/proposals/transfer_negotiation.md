@@ -7,7 +7,7 @@ configured on every client with `lfs.standalonetransferagent` and
 `lfs.customtransfer.<name>.*` settings, repeated for each repository.
 There is no way for the server to advertise which custom transfers it
 supports, or to provide the runtime configuration the agent needs (store
-URLs, chunk sizes, etc.).
+URLs, credentials, chunk sizes, etc.).
 
 While the HTTP Batch API supports basic transfer negotiation (client
 sends a `transfers` list, server picks one), it currently cannot carry
@@ -36,15 +36,54 @@ transfers (most preferred first). Each entry has a `name` and optional
 ```
 
 Two reserved names:
+
 - `"basic"` — standard HTTP-based LFS transfer (uses `href`/`header`)
 - `"ssh"` — native git-lfs-transfer SSH protocol
 
-Custom transfers carry a `config` field with agent-specific configuration.
-The `config` is opaque to git-lfs and forwarded unchanged to the agent's
-init message.
+Custom transfers optionally carry a `config` field with agent-specific
+configuration. The `config` is opaque to git-lfs and forwarded unchanged
+to the agent's init message.
 
 Clients select the first transfer they support. A client with the `desync`
 agent installed picks it; without it, falls back to `basic`.
+
+Backward compatible: old servers don't include `transfers`; old clients
+ignore it.
+
+### `git-lfs-transfer` protocol extension
+
+During capability negotiation, the server advertises supported transfers:
+
+```
+version=1
+transfers=desync,basic,ssh
+locking
+```
+
+After completing version negotiation (`version 1`), the client may send a
+new `authenticate` command instead of `batch`:
+
+```
+Client:  authenticate
+         transfer=desync
+         <flush-pkt>
+
+Server:  status 200
+         <delim-pkt>
+         {"config":{...},"expires_in":86400}
+         <flush-pkt>
+```
+
+The response is transfer-specific:
+
+- For `basic`: `{"href":"...","header":{...},"expires_in":86400}`
+- For custom agents: `{"config":{...},"expires_in":86400}`
+
+The client caches this response (same expiration semantics as
+`git-lfs-authenticate`), quits the SSH connection, and uses the custom agent.
+
+Backward compatible: old servers don't include `transfers`; old clients
+ignore it.
 
 ### Role of `ssh` in the transfers list
 
@@ -76,40 +115,6 @@ the config and credentials for the single transfer selected by the
 client (via the `authenticate` command), rather than preparing them
 for all supported options upfront.
 
-Backward compatible: old servers don't include `transfers`; old clients
-ignore it.
-
-### `git-lfs-transfer` protocol extension
-
-During capability negotiation, the server advertises supported transfers:
-
-```
-version=1
-transfers=desync,basic,ssh
-locking
-```
-
-After completing version negotiation (`version 1`), the client may send a
-new `authenticate` command instead of `batch`:
-
-```
-Client:  authenticate
-         transfer=desync
-         <flush-pkt>
-
-Server:  status 200
-         <delim-pkt>
-         {"config":{...},"expires_in":86400}
-         <flush-pkt>
-```
-
-The response is transfer-specific:
-- For `basic`: `{"href":"...","header":{...},"expires_in":86400}`
-- For custom agents: `{"config":{...},"expires_in":86400}`
-
-The client caches this response (same expiration semantics as
-`git-lfs-authenticate`), quits the SSH connection, and uses the custom agent.
-
 ### Agent init message
 
 The custom transfer init message gains a `config` field:
@@ -129,10 +134,10 @@ decides how to merge server and local settings.
 In `newConcreteManifest()`, after registering custom adapters:
 
 1. Skip if `lfs.standalonetransferagent` is explicitly configured.
-2. **Path A** (git-lfs-transfer available, `sshtransfer=negotiate`): check
+2. **Path A** (`git-lfs-transfer` available, `sshtransfer=negotiate`): check
    `transfers=` capability. If a custom agent matches, call `authenticate`,
    cache the result, shut down SSH, use the agent.
-3. **Path B** (no git-lfs-transfer): check `transfers` from
+3. **Path B** (no `git-lfs-transfer`): check `transfers` from
    `git-lfs-authenticate` response. If a custom agent matches, use it.
 
 ### `sshtransfer` mode interaction
@@ -193,7 +198,7 @@ to the agent's init message, just like the SSH path.
 An alternative design would have the server inject command-line arguments
 into the existing `lfs.customtransfer.<name>.args` setting. This would
 work with existing agents without modification. However, this approach
-has significant drawbacks:
+has several drawbacks:
 
 **Security**: the agent cannot distinguish server-controlled arguments
 from locally-configured ones. A malicious or compromised server could
@@ -213,6 +218,20 @@ maps, or chunk size tuples.
 document their `config` schema explicitly, rather than overloading
 positional or flag-based argument parsing with server-injected values.
 
+## Backward compatibility
+
+- Old servers: no `transfers` field / no `transfers=` capability → client
+  uses default behavior
+- Old clients: ignore unknown `transfers` field / ignore `transfers=`
+  capability → continue with SSH or basic protocol
+
+## Security considerations
+
+- Agent binary must be installed locally: the server provides config, not
+  the binary
+- Agent is aware of the configuration coming from the server vs the
+  settings from the local user or system.
+
 ## Example use case: LFS on a shared NAS
 
 A team uses an internal SSH git server where LFS files are stored on a
@@ -221,11 +240,12 @@ NAS mounted at `/mnt/nas/lfs/`. The server runs scutiger's
 NAS. Clients without any custom agent use the standard SSH protocol —
 all LFS traffic is relayed through the SSH server.
 
-When clients install `lfs-folderstore` and the server advertises it as
-a preferred transfer (via `.lfs-authenticate.json` or the
-`git-lfs-transfer` `transfers=` capability), the auto-negotiation kicks
-in. The server provides the NAS path in the config, and lfs-folderstore
-accesses the files directly — bypassing the SSH relay entirely.
+When clients install [`lfs-folderstore`](https://github.com/sinbad/lfs-folderstore)
+and the server advertises it as a preferred transfer (via
+`.lfs-authenticate.json` or the `git-lfs-transfer` `transfers=`
+capability), the auto-negotiation kicks in. The server provides the NAS
+path in the config, and lfs-folderstore accesses the files directly —
+bypassing the SSH relay entirely.
 
 This provides:
 
@@ -246,14 +266,16 @@ This provides:
 For teams managing large binary assets (game assets, simulation data,
 media production), the [desync](https://github.com/folbricht/desync)
 project adds chunking, deduplication, and zstd compression on top of
-Git LFS. Two tools integrate it with Git LFS:
+Git LFS. In an
+[experimental version](https://github.com/InSimo/desync/tree/insimo),
+two tools integrate it with Git LFS:
 
 - **git-lfs-transfer** (server-side): a drop-in replacement for the
-  standard SSH transfer protocol that chunks LFS objects using a rolling
-  hash, deduplicates identical chunks across all objects, compresses
-  them with zstd, and stores them in any supported backend (S3, GCS,
-  SFTP, local filesystem). On download, objects are reassembled from
-  chunks and streamed to the client.
+  standard SSH transfer protocol that chunks LFS objects using desync's
+  rolling hash, deduplicates identical chunks across all objects,
+  compresses them with zstd, and stores them in any supported backend
+  (S3, GCS, SFTP, local filesystem). On download, objects are reassembled
+  from chunks and streamed to the client.
 
 - **git-lfs-desync** (client-side): a custom transfer agent that
   performs the same chunking and deduplication on the client, uploading
@@ -276,10 +298,12 @@ protocol, where `git-lfs-transfer` handles chunking server-side —
 still benefiting from deduplicated storage, but without network-level
 deduplication.
 
-## Server implementations
+## Experimental implementations
 
 Support for the transfer negotiation protocol extensions described in
-this proposal is implemented in:
+this proposal is implemented in experimental versions for testing and
+is pending submission upstream after this git-lfs proposal is approved,
+for:
 
 - [scutiger](https://github.com/bk2204/scutiger) `git-lfs-transfer` —
   extended to advertise the `transfers=` capability and handle the
@@ -289,19 +313,31 @@ this proposal is implemented in:
   file directly from the git repository. The second method requires no
   additional scripts or commands — an administrator only needs to place
   a JSON file in the bare repository to enable transfer negotiation.
+- [lfs-folderstore](https://github.com/sinbad/lfs-folderstore) as
+  described in the first example use case above, for receiving the new
+  `config` on the client-side.
+- [desync](https://github.com/folbricht/desync) as described in the
+  second example use case above, for receiving the new `config` on the
+  client-side `git-lfs-desync`, as well as providing it on the server-side
+  `git-lfs-transfer`.
 - [Forgejo](https://forgejo.org/) — the `git-lfs-authenticate`
-  response extension and HTTP Batch API `transfer_config` field
-- [Phorge](https://we.phorge.it/) — similar integration
+  response extension, `git-lfs-transfer` added for SSH transfer support
+  including this new transfer negotiation capability, and HTTP Batch API
+  `transfer_config` field
 
-All three implementations are available in experimental forks for
-testing and are pending submission upstream after this git-lfs proposal
-is approved.
+They are available at:
 
-## Backward compatibility
+- https://github.com/InSimo/git-lfs/tree/insimo
+- https://github.com/InSimo/scutiger/tree/insimo
+- https://github.com/InSimo/lfs-folderstore/tree/insimo
+- https://github.com/InSimo/desync/tree/insimo
+- https://codeberg.org/InSimo/forgejo/src/branch/insimo
 
-- Old servers: no `transfers` field / no `transfers=` capability → client
-  uses default behavior
-- Old clients: ignore unknown `transfers` field / ignore `transfers=`
-  capability → continue with SSH or basic protocol
-- Agent binary must be installed locally: the server provides config, not
-  the binary
+They include more changes than necessary for this proposal.
+The quality of these implementations is not adequate for submission as-is.
+The code changes, tests and documentation were created with the assistance
+of AI agents. The design, implementation, and tests were directed and
+reviewed by human developers, but only partially for now. They should be
+considered **experimental only**. They should not be deployed in production
+until the proposed changes are submitted upstream and modified or rewritten
+based on received feedback.
